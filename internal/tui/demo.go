@@ -1,0 +1,373 @@
+package tui
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"appguard/internal/config"
+	"appguard/internal/discover"
+	"appguard/internal/inventory"
+	"appguard/internal/logx"
+	"appguard/internal/rules"
+	"appguard/internal/safety"
+	"appguard/internal/wpath"
+)
+
+// demoBackend simula un equipo Windows para probar la interfaz en cualquier
+// sistema sin tocar nada. Se usa con "appguard ui --demo".
+type demoBackend struct {
+	mu      sync.Mutex
+	dir     string
+	service string
+	log     []string
+	procs   []demoProc
+	roots   safety.Roots
+}
+
+type demoProc struct {
+	pid uint32
+	v   rules.Static
+}
+
+// NewDemo crea el backend de demostración.
+func NewDemo() Backend {
+	d := &demoBackend{dir: filepath.Join(os.TempDir(), "appguard-demo"), service: "no instalado"}
+	d.roots = safety.DefaultRoots()
+	d.roots.Profiles = []string{`C:\Users\demo`}
+	add := func(n int, name, path, comp, prod, cmd string) {
+		for i := 0; i < n; i++ {
+			d.procs = append(d.procs, demoProc{pid: uint32(1000 + len(d.procs)*4), v: rules.Static{Name: name, Path: path, Comp: comp, Prod: prod, Cmd: cmd}})
+		}
+	}
+	add(1, "explorer.exe", `C:\Windows\explorer.exe`, "Microsoft Corporation", "Microsoft® Windows® Operating System", "")
+	add(38, "svchost.exe", `C:\Windows\System32\svchost.exe`, "Microsoft Corporation", "Microsoft® Windows® Operating System", "svchost.exe -k netsvcs")
+	add(12, "chrome.exe", `C:\Program Files\Google\Chrome\Application\chrome.exe`, "Google LLC", "Google Chrome", "")
+	add(1, "fk_8812.exe", `C:\Program Files\FakeIntrusive\bin\fk_8812.exe`, "AppGuard Test", "FakeIntrusive", `"C:\Program Files\FakeIntrusive\bin\fk_8812.exe" watch`)
+	add(1, "fk_1290.exe", `C:\Program Files\FakeIntrusive\bin\fk_1290.exe`, "AppGuard Test", "FakeIntrusive", `"C:\Program Files\FakeIntrusive\bin\fk_1290.exe" watch`)
+	add(2, "fakehelper.exe", `C:\Users\demo\AppData\Local\FakeIntrusive\fakehelper.exe`, "AppGuard Test", "FakeIntrusive", "")
+	add(3, "ShadyUpdate.exe", `C:\Users\demo\AppData\Local\ShadyToolbar\ShadyUpdate.exe`, "Shady Software Ltd", "Shady Toolbar", "")
+	add(1, "rundll32.exe", `C:\Windows\System32\rundll32.exe`, "Microsoft Corporation", "Microsoft® Windows® Operating System", `rundll32.exe "C:\ProgramData\ShadyToolbar\st.dll",Run`)
+	add(1, "Code.exe", `C:\Users\demo\AppData\Local\Programs\Microsoft VS Code\Code.exe`, "Microsoft Corporation", "Visual Studio Code", "")
+	return d
+}
+
+func (d *demoBackend) IsDemo() bool { return true }
+
+func (d *demoBackend) logf(format string, a ...any) {
+	d.mu.Lock()
+	d.log = append(d.log, logx.Entry{Time: time.Now(), Level: logx.Info, Msg: fmt.Sprintf(format, a...)}.Format())
+	d.mu.Unlock()
+}
+
+func prog(name, pub, ver, loc, un, key string, hidden bool) inventory.Program {
+	return inventory.Program{
+		DisplayName: name, Publisher: pub, Version: ver, InstallLocation: loc, Scope: "Equipo", Hidden: hidden,
+		Entry: config.UninstallEntry{Key: `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\` + key, DisplayName: name, UninstallString: un, InstallLocation: loc},
+	}
+}
+
+func (d *demoBackend) InstalledPrograms() ([]inventory.Program, error) {
+	time.Sleep(300 * time.Millisecond)
+	ps := []inventory.Program{
+		prog("7-Zip 23.01 (x64)", "Igor Pavlov", "23.01", `C:\Program Files\7-Zip`, `"C:\Program Files\7-Zip\Uninstall.exe"`, "7-Zip", false),
+		prog("Google Chrome", "Google LLC", "131.0", `C:\Program Files\Google\Chrome\Application`, `"C:\Program Files\Google\Chrome\Application\131.0\Installer\setup.exe" --uninstall`, "Google Chrome", false),
+		prog("CoolPDF Reader 4.2", "CoolPDF Inc.", "4.2.0", `C:\Program Files (x86)\CoolPDF`, `"C:\Program Files (x86)\CoolPDF\unins000.exe"`, "CoolPDF_is1", false),
+		prog("FakeIntrusive Test App", "AppGuard Test", "1.0", `C:\Program Files\FakeIntrusive`, `"C:\Program Files\FakeIntrusive\fakeintrusive.exe" uninstall`, "FakeIntrusive", false),
+		prog("Shady Toolbar Updater", "Shady Software Ltd", "9.1", "", `MsiExec.exe /X{12345678-ABCD-EF01-2345-6789ABCDEF01}`, "{12345678-ABCD-EF01-2345-6789ABCDEF01}", true),
+	}
+	ps[4].Entry.WindowsInstaller = true
+	ps[4].Entry.ProductCode = "{12345678-ABCD-EF01-2345-6789ABCDEF01}"
+	return ps, nil
+}
+
+func (d *demoBackend) AppxPackages() ([]inventory.Appx, error) {
+	time.Sleep(1500 * time.Millisecond)
+	return []inventory.Appx{
+		{Name: "king.com.CandyCrushSaga", PackageFamilyName: "king.com.CandyCrushSaga_kgqvnymyfvs32", Version: "1.2", Publisher: "CN=King", Provisioned: true},
+		{Name: "Microsoft.BingNews", PackageFamilyName: "Microsoft.BingNews_8wekyb3d8bbwe", Version: "4.55"},
+	}, nil
+}
+
+func (d *demoBackend) groups(filter func(rules.Static) bool) []inventory.ProcGroup {
+	idx := map[string]int{}
+	var out []inventory.ProcGroup
+	for _, p := range d.procs {
+		if filter != nil && !filter(p.v) {
+			continue
+		}
+		k := strings.ToLower(p.v.Path)
+		if i, ok := idx[k]; ok {
+			out[i].PIDs = append(out[i].PIDs, p.pid)
+			continue
+		}
+		idx[k] = len(out)
+		out = append(out, inventory.ProcGroup{Name: p.v.Name, Path: p.v.Path, Company: p.v.Comp, Product: p.v.Prod, Desc: p.v.Prod, Cmdline: p.v.Cmd, PIDs: []uint32{p.pid}})
+	}
+	inventory.SortGroups(out)
+	return out
+}
+
+func (d *demoBackend) ProcessGroups() ([]inventory.ProcGroup, error) {
+	time.Sleep(200 * time.Millisecond)
+	return d.groups(nil), nil
+}
+
+func (d *demoBackend) ValidateRule(r config.ProcessRule) error {
+	return safety.ValidateRule(r, d.roots)
+}
+
+func (d *demoBackend) PreviewRule(r config.ProcessRule) ([]inventory.ProcGroup, error) {
+	if err := d.ValidateRule(r); err != nil {
+		return nil, err
+	}
+	return d.groups(func(s rules.Static) bool { return rules.Match(r, s) }), nil
+}
+
+func (d *demoBackend) containers() []string {
+	return discover.Containers(`C:\`, `C:\Program Files`, `C:\Program Files (x86)`, `C:\ProgramData`, d.roots.Profiles)
+}
+
+func demoTarget(name, pub string) config.Target {
+	return config.Target{ID: config.NewID(name), DisplayName: name, Publisher: pub, Enabled: true,
+		Action: config.ActionRemove, BlockIFEO: true, Tombstone: true, CutPersistence: true, CreatedAt: time.Now()}
+}
+
+func (d *demoBackend) fill(t *config.Target, dirs []string) {
+	for _, dir := range dirs {
+		t.InstallDirs = append(t.InstallDirs, discover.GeneralizeProfilePath(dir, d.roots.Profiles))
+		t.ProcessRules = append(t.ProcessRules, config.ProcessRule{Path: discover.RulePatternForDir(dir, `C:\Users`, d.roots.Profiles)})
+		for _, p := range d.procs {
+			if wpath.HasPrefix(p.v.Path, dir) && safety.CanBlockExe(p.v.Name) == nil {
+				t.IFEONames = append(t.IFEONames, p.v.Name)
+			}
+		}
+		base := wpath.Base(dir)
+		t.ExtraPaths = append(t.ExtraPaths, `%LOCALAPPDATA%\`+base, `C:\ProgramData\`+base)
+		t.RegistryKeys = append(t.RegistryKeys, `HKLM\SOFTWARE\`+base, `HKCU\Software\`+base)
+		t.Services = append(t.Services, base+"Svc")
+		t.ScheduledTasks = append(t.ScheduledTasks, `\`+base+`\Updater`)
+		t.RunEntries = append(t.RunEntries, config.RunEntry{Key: `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run`, Name: base, Value: `"` + dir + `\` + strings.ToLower(base) + `.exe" --tray`})
+	}
+	c := &config.Config{Targets: []config.Target{*t}}
+	c.Normalize()
+	*t = c.Targets[0]
+}
+
+func (d *demoBackend) FromProgram(p inventory.Program) (Proposal, error) {
+	time.Sleep(600 * time.Millisecond)
+	t := demoTarget(p.DisplayName, p.Publisher)
+	t.Uninstall = []config.UninstallEntry{p.Entry}
+	t.MatchDisplayName = discover.CommonName(p.DisplayName) + "*"
+	var warns []string
+	var dirs []string
+	if p.InstallLocation != "" {
+		dirs = append(dirs, p.InstallLocation)
+	} else {
+		warns = append(warns, "No se encontró la carpeta de instalación; se usará el desinstalador y la limpieza del registro.")
+	}
+	d.fill(&t, dirs)
+	return Proposal{Target: t, Warnings: warns}, nil
+}
+
+func (d *demoBackend) FromAppx(a inventory.Appx) (Proposal, error) {
+	t := demoTarget(a.Name, a.Publisher)
+	t.Appx = []config.AppxRef{{Name: a.Name, PackageFamilyName: a.PackageFamilyName}}
+	t.ProcessRules = []config.ProcessRule{{Path: `*\WindowsApps\` + a.Name + `_*`}}
+	t.BlockIFEO, t.Tombstone = false, false
+	var warns []string
+	if err := safety.CheckAppx(a.Name); err != nil {
+		warns = append(warns, err.Error())
+	}
+	return Proposal{Target: t, Warnings: warns}, nil
+}
+
+func (d *demoBackend) FromProcesses(gs []inventory.ProcGroup) (Proposal, error) {
+	time.Sleep(600 * time.Millisecond)
+	name := strings.TrimSuffix(gs[0].Name, ".exe")
+	if gs[0].Product != "" {
+		name = gs[0].Product
+	}
+	t := demoTarget(name, gs[0].Company)
+	var warns []string
+	var dirs []string
+	for _, g := range gs {
+		switch {
+		case safety.IsCritical(g.Name):
+			warns = append(warns, g.Name+" es un proceso crítico del sistema; se ignora.")
+		case safety.IsGeneric(g.Name):
+			warns = append(warns, g.Name+" es un ejecutable genérico; usa el modo patrón con su línea de comandos.")
+		default:
+			if dir := discover.InferInstallDir(g.Path, g.Company, g.Product, d.containers()); dir != "" {
+				dirs = append(dirs, dir)
+			}
+		}
+	}
+	warns = append(warns, "La app no figura en \"Programas instalados\": se hará limpieza forzada sin desinstalador.")
+	seen := map[string]bool{}
+	var ud []string
+	for _, x := range dirs {
+		if !seen[strings.ToLower(x)] {
+			seen[strings.ToLower(x)] = true
+			ud = append(ud, x)
+		}
+	}
+	if len(ud) == 0 {
+		t.Action = config.ActionKill
+	}
+	d.fill(&t, ud)
+	return Proposal{Target: t, Warnings: warns}, nil
+}
+
+func (d *demoBackend) FromRule(r config.ProcessRule, name string) (Proposal, error) {
+	if err := d.ValidateRule(r); err != nil {
+		return Proposal{}, err
+	}
+	gs, _ := d.PreviewRule(r)
+	var p Proposal
+	if len(gs) > 0 {
+		p, _ = d.FromProcesses(gs)
+	} else {
+		p = Proposal{Target: demoTarget("App intrusiva", ""), Warnings: []string{"Ahora mismo no hay procesos que coincidan; se vigilará igualmente."}}
+		p.Target.Action = config.ActionKill
+	}
+	if name != "" {
+		p.Target.DisplayName = name
+	}
+	p.Target.ProcessRules = append([]config.ProcessRule{r}, p.Target.ProcessRules...)
+	return p, nil
+}
+
+func (d *demoBackend) Validate(t *config.Target) ([]error, []string) {
+	return safety.ValidateTarget(t, d.roots)
+}
+
+func (d *demoBackend) cfgPath() string { return filepath.Join(d.dir, "config.json") }
+
+func (d *demoBackend) LoadConfig() (*config.Config, error) { return config.Load(d.cfgPath()) }
+func (d *demoBackend) SaveConfig(c *config.Config) error {
+	d.logf("configuración guardada (%d objetivos)", len(c.Targets))
+	return config.Save(d.cfgPath(), c)
+}
+func (d *demoBackend) LoadState() *config.State {
+	return config.LoadState(filepath.Join(d.dir, "state.json"))
+}
+
+func (d *demoBackend) Apply(t config.Target, dry bool, on func(logx.Entry)) ApplyResult {
+	var res ApplyResult
+	say := func(lv logx.Level, format string, a ...any) {
+		msg := fmt.Sprintf("["+t.DisplayName+"] "+format, a...)
+		on(logx.Entry{Time: time.Now(), Level: lv, Msg: msg})
+		d.logf("%s", msg)
+		time.Sleep(120 * time.Millisecond)
+	}
+	do := func(desc string) {
+		if dry {
+			say(logx.Info, "[SIMULACIÓN] %s", desc)
+		} else {
+			say(logx.Info, "✓ %s", desc)
+		}
+	}
+	say(logx.Info, "inicio — acción: %s", t.Action.Label())
+	if t.Action == config.ActionRemove || t.CutPersistence {
+		for _, s := range t.Services {
+			do("detener y deshabilitar el servicio " + s)
+		}
+		for _, s := range t.ScheduledTasks {
+			do("deshabilitar la tarea programada " + s)
+		}
+		for _, r := range t.RunEntries {
+			do("quitar el inicio automático \"" + r.Name + "\"")
+		}
+	}
+	for _, p := range d.procs {
+		if rules.MatchAny(t.ProcessRules, p.v) {
+			do(fmt.Sprintf("finalizar %s (%d)", p.v.Name, p.pid))
+			res.Killed = append(res.Killed, p.v.Name)
+		}
+	}
+	if t.Action == config.ActionRemove {
+		for _, u := range t.Uninstall {
+			do("ejecutar el desinstalador oficial de " + u.DisplayName)
+		}
+		for _, x := range append(append([]string{}, t.InstallDirs...), t.ExtraPaths...) {
+			do("borrar " + x)
+			res.Removed = append(res.Removed, x)
+		}
+		for _, k := range t.RegistryKeys {
+			do("borrar la clave " + k)
+		}
+		if t.Tombstone {
+			for _, x := range t.InstallDirs {
+				do("bloquear la carpeta " + x + " para impedir la reinstalación")
+			}
+		}
+		for _, a := range t.Appx {
+			do("desinstalar el paquete de la Store " + a.Name)
+		}
+	}
+	if t.BlockIFEO {
+		for _, n := range t.IFEONames {
+			do("bloquear la ejecución de " + n + " (IFEO)")
+		}
+	}
+	if dry {
+		say(logx.Info, "simulación terminada: no se ha cambiado nada")
+	} else {
+		say(logx.Info, "terminado: no quedan rastros (%d procesos finalizados)", len(res.Killed))
+	}
+	return res
+}
+
+func (d *demoBackend) Unblock(t config.Target, on func(logx.Entry)) []string {
+	for _, n := range t.IFEONames {
+		on(logx.Entry{Level: logx.Info, Msg: "✓ desbloqueado " + n + " (IFEO)"})
+	}
+	return nil
+}
+
+func (d *demoBackend) ServiceStatus() string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.service
+}
+
+func (d *demoBackend) ServiceAction(a string) (string, error) {
+	time.Sleep(700 * time.Millisecond)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	switch a {
+	case "install", "start":
+		d.service = "en ejecución"
+		return "Servicio AppGuard instalado e iniciado (demo).", nil
+	case "stop":
+		d.service = "detenido"
+		return "Servicio detenido (demo).", nil
+	case "uninstall", "purge":
+		d.service = "no instalado"
+		if a == "purge" {
+			_ = os.RemoveAll(d.dir)
+		}
+		return "Servicio eliminado (demo).", nil
+	}
+	return "", errors.New("acción desconocida")
+}
+
+func (d *demoBackend) NotifyService() error { return nil }
+
+func (d *demoBackend) LogTail(n int) ([]string, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if len(d.log) > n {
+		return append([]string(nil), d.log[len(d.log)-n:]...), nil
+	}
+	return append([]string(nil), d.log...), nil
+}
+
+func (d *demoBackend) BlockedTail(int) ([]string, error) {
+	return []string{time.Now().Add(-time.Hour).Format("2006-01-02 15:04:05") + ` bloqueado C:\Program Files\FakeIntrusive\bin\fk_8812.exe (usuario PC\demo)`}, nil
+}

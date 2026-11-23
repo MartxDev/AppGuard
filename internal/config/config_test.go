@@ -46,3 +46,18 @@ func TestState(t *testing.T) {
 		t.Fatal("state")
 	}
 }
+
+func TestNormalizeDedupe(t *testing.T) {
+	c := &Config{Targets: []Target{{
+		DisplayName:  "x",
+		InstallDirs:  []string{`C:\A`},
+		ExtraPaths:   []string{`c:\a`, `C:\B`},
+		RunEntries:   []RunEntry{{Key: "K", Name: "n"}, {Key: "k", Name: "N"}},
+		ProcessRules: []ProcessRule{{Name: "a.exe"}, {Name: "a.exe"}, {}},
+	}}}
+	c.Normalize()
+	tg := c.Targets[0]
+	if len(tg.ExtraPaths) != 1 || len(tg.RunEntries) != 1 || len(tg.ProcessRules) != 1 {
+		t.Fatalf("dedupe: %+v", tg)
+	}
+}

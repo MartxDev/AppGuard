@@ -176,6 +176,36 @@ func (c *Config) Normalize() {
 		t.IFEONames = dedupeFold(t.IFEONames)
 		t.InstallDirs = dedupeFold(t.InstallDirs)
 		t.ExtraPaths = dedupeFold(t.ExtraPaths)
+		inst := map[string]bool{}
+		for _, d := range t.InstallDirs {
+			inst[strings.ToLower(d)] = true
+		}
+		var extra []string
+		for _, d := range t.ExtraPaths {
+			if !inst[strings.ToLower(d)] {
+				extra = append(extra, d)
+			}
+		}
+		t.ExtraPaths = extra
+		seenRun := map[string]bool{}
+		var runs []RunEntry
+		for _, r := range t.RunEntries {
+			k := strings.ToLower(r.Key + "|" + r.Name)
+			if !seenRun[k] {
+				seenRun[k] = true
+				runs = append(runs, r)
+			}
+		}
+		t.RunEntries = runs
+		seenRule := map[ProcessRule]bool{}
+		var rs []ProcessRule
+		for _, r := range t.ProcessRules {
+			if !r.IsEmpty() && !seenRule[r] {
+				seenRule[r] = true
+				rs = append(rs, r)
+			}
+		}
+		t.ProcessRules = rs
 		t.RegistryKeys = dedupeFold(t.RegistryKeys)
 		t.Services = dedupeFold(t.Services)
 		t.ScheduledTasks = dedupeFold(t.ScheduledTasks)

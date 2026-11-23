@@ -165,11 +165,11 @@ func copyFile(src, dst string) error {
 	return os.Rename(tmp, dst)
 }
 
-// prepareDataDir crea C:\ProgramData\AppGuard con permisos solo para
+// PrepareDataDir crea C:\ProgramData\AppGuard con permisos solo para
 // administradores y SYSTEM (los usuarios pueden leer). blocked.log admite
 // escritura de cualquier usuario autenticado: lo usa el bloqueo IFEO, que se
 // ejecuta con la cuenta de quien intenta abrir la app.
-func prepareDataDir() error {
+func PrepareDataDir() error {
 	for _, d := range []string{config.DataDir(), config.LogDir(), config.BackupDir()} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			return err
@@ -197,7 +197,7 @@ func Install(out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if err := prepareDataDir(); err != nil {
+	if err := PrepareDataDir(); err != nil {
 		return fmt.Errorf("carpeta de datos: %w", err)
 	}
 	m, err := connect()
