@@ -1,0 +1,499 @@
+//go:build windows
+
+// Package engine es el vigilante en segundo plano que usa el servicio:
+//
+//   - registro por eventos (RegNotifyChangeKeyValue): Uninstall, Run, IFEO,
+//     servicios, tareas y Appx; coste 0 % de CPU en reposo;
+//   - carpetas por eventos (ReadDirectoryChangesW) sobre las carpetas padre de
+//     las instalaciones;
+//   - procesos: snapshot Toolhelp32 cada pollInterval (1,5 s por defecto) que
+//     solo analiza los PID nuevos, con "modo agresivo" (200 ms) tras una
+//     detección para atrapar reaperturas;
+//   - comprobación completa periódica como red de seguridad.
+package engine
+
+import (
+	"context"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"golang.org/x/sys/windows"
+
+	"appguard/internal/block"
+	"appguard/internal/config"
+	"appguard/internal/discover"
+	"appguard/internal/enforce"
+	"appguard/internal/logx"
+	"appguard/internal/proc"
+	"appguard/internal/rules"
+	"appguard/internal/safety"
+	"appguard/internal/winutil"
+)
+
+const (
+	minEnforceGap  = 20 * time.Second
+	officialBackof = 10 * time.Minute
+)
+
+type compiled struct {
+	t    config.Target
+	dirs []string // carpetas de instalación concretas
+}
+
+type matchInfo struct {
+	target string
+	proc   *proc.Proc
+	fails  int
+	last   time.Time
+}
+
+type request struct {
+	id, reason string
+}
+
+// Engine es el vigilante.
+type Engine struct {
+	log *logx.Logger
+
+	mu       sync.RWMutex
+	cfg      *config.Config
+	targets  []compiled
+	roots    safety.Roots
+	profiles []string
+
+	stateMu sync.Mutex
+	state   *config.State
+	dirty   bool
+
+	scanner         *proc.Scanner
+	matched         map[uint32]*matchInfo
+	aggressiveUntil atomic.Int64
+
+	reqCh      chan request
+	scheduled  map[string]bool
+	schedMu    sync.Mutex
+	lastRun    map[string]time.Time
+	officialAt map[string]time.Time
+
+	regRebuild windows.Handle
+	dirRebuild windows.Handle
+	stopEv     windows.Handle
+	regEvents  chan regKind
+}
+
+// New crea el motor.
+func New(log *logx.Logger) *Engine {
+	return &Engine{
+		log:        log,
+		scanner:    proc.NewScanner(),
+		matched:    map[uint32]*matchInfo{},
+		reqCh:      make(chan request, 256),
+		scheduled:  map[string]bool{},
+		lastRun:    map[string]time.Time{},
+		officialAt: map[string]time.Time{},
+		regEvents:  make(chan regKind, 64),
+		state:      config.LoadState(config.StatePath()),
+		cfg:        config.Default(),
+	}
+}
+
+// Run arranca el motor y bloquea hasta que se cancela ctx.
+func (e *Engine) Run(ctx context.Context) error {
+	winutil.EnableAdminPrivileges()
+	var err error
+	if e.stopEv, err = windows.CreateEvent(nil, 1, 0, nil); err != nil {
+		return err
+	}
+	if e.regRebuild, err = windows.CreateEvent(nil, 0, 0, nil); err != nil {
+		return err
+	}
+	if e.dirRebuild, err = windows.CreateEvent(nil, 0, 0, nil); err != nil {
+		return err
+	}
+	defer windows.CloseHandle(e.stopEv)
+	defer windows.CloseHandle(e.regRebuild)
+	defer windows.CloseHandle(e.dirRebuild)
+
+	e.reloadConfig()
+	e.log.Eventf(logx.Info, "AppGuard iniciado: %d objetivos activos", len(e.snapshotTargets()))
+
+	var wg sync.WaitGroup
+	run := func(f func(context.Context)) {
+		wg.Add(1)
+		go func() { defer wg.Done(); f(ctx) }()
+	}
+	run(e.regLoop)
+	run(e.regDebouncer)
+	run(e.dirLoop)
+	run(e.procLoop)
+	run(e.worker)
+	run(e.periodic)
+	run(e.stateSaver)
+	e.requestAll("inicio del servicio")
+
+	<-ctx.Done()
+	_ = windows.SetEvent(e.stopEv)
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(8 * time.Second):
+		e.log.Warnf("algunas tareas no terminaron a tiempo al detener el servicio")
+	}
+	e.saveState()
+	e.log.Eventf(logx.Info, "AppGuard detenido")
+	return nil
+}
+
+// Reload vuelve a leer config.json (la TUI lo pide al guardar).
+func (e *Engine) Reload() {
+	e.log.Infof("recargando la configuración")
+	e.reloadConfig()
+	e.requestAll("configuración actualizada")
+}
+
+// SessionChanged se llama al iniciar/cerrar sesión un usuario: hay nuevos
+// hives HKU y perfiles que vigilar.
+func (e *Engine) SessionChanged() {
+	e.reloadConfig()
+	e.requestAll("inicio de sesión de usuario")
+}
+
+func (e *Engine) reloadConfig() {
+	cfg, err := config.Load(config.ConfigPath())
+	if err != nil {
+		e.log.Errorf("no se pudo leer la configuración: %v (se mantiene la anterior)", err)
+		return
+	}
+	env := discover.NewEnv()
+	var cs []compiled
+	for _, t := range cfg.Enabled() {
+		c := compiled{t: t}
+		for _, d := range t.InstallDirs {
+			c.dirs = append(c.dirs, env.ExpandPath(d)...)
+		}
+		// Reglas inseguras (config editada a mano) se descartan.
+		var ok []config.ProcessRule
+		for _, r := range t.ProcessRules {
+			if err := safety.ValidateRule(r, env.Roots); err != nil {
+				e.log.Warnf("[%s] regla ignorada (%s): %v", t.DisplayName, r, err)
+				continue
+			}
+			ok = append(ok, r)
+		}
+		c.t.ProcessRules = ok
+		cs = append(cs, c)
+	}
+	e.mu.Lock()
+	e.cfg = cfg
+	e.targets = cs
+	e.roots = env.Roots
+	e.profiles = env.Profiles
+	e.mu.Unlock()
+	e.scanner.Reset()
+	if e.regRebuild != 0 {
+		_ = windows.SetEvent(e.regRebuild)
+		_ = windows.SetEvent(e.dirRebuild)
+	}
+}
+
+func (e *Engine) snapshotTargets() []compiled {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return append([]compiled(nil), e.targets...)
+}
+
+func (e *Engine) target(id string) (compiled, bool) {
+	for _, c := range e.snapshotTargets() {
+		if c.t.ID == id {
+			return c, true
+		}
+	}
+	return compiled{}, false
+}
+
+func (e *Engine) interval(base, aggressive int) time.Duration {
+	if time.Now().UnixNano() < e.aggressiveUntil.Load() {
+		return time.Duration(aggressive) * time.Millisecond
+	}
+	return time.Duration(base) * time.Millisecond
+}
+
+// ---------------------------------------------------------------------------
+// Procesos
+
+func (e *Engine) procLoop(ctx context.Context) {
+	for {
+		e.mu.RLock()
+		cfg := e.cfg
+		e.mu.RUnlock()
+		e.scanOnce()
+		d := e.interval(cfg.PollIntervalMs, cfg.AggressiveIntervalMs)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(d):
+		}
+	}
+}
+
+func (e *Engine) scanOnce() {
+	targets := e.snapshotTargets()
+	if len(targets) == 0 {
+		return
+	}
+	all, fresh, err := e.scanner.Scan()
+	if err != nil {
+		e.log.Warnf("no se pudo enumerar procesos: %v", err)
+		return
+	}
+	alive := make(map[uint32]bool, len(all))
+	for _, p := range all {
+		alive[p.PID] = true
+	}
+	for pid := range e.matched {
+		if !alive[pid] {
+			delete(e.matched, pid)
+		}
+	}
+	for _, p := range fresh {
+		if safety.IsCritical(p.Name) {
+			continue
+		}
+		for _, c := range targets {
+			if rules.MatchAny(c.t.ProcessRules, p) || (len(c.dirs) > 0 && proc.InDirs(p, c.dirs)) {
+				e.matched[p.PID] = &matchInfo{target: c.t.ID, proc: p}
+				break
+			}
+		}
+	}
+	if len(e.matched) == 0 {
+		return
+	}
+	byTarget := map[string][]*proc.Proc{}
+	now := time.Now()
+	for _, m := range e.matched {
+		if m.fails >= 3 && now.Sub(m.last) < 30*time.Second {
+			continue
+		}
+		m.last = now
+		byTarget[m.target] = append(byTarget[m.target], m.proc)
+	}
+	e.mu.RLock()
+	aggr := time.Duration(e.cfg.AggressiveSeconds) * time.Second
+	e.mu.RUnlock()
+	for id, ps := range byTarget {
+		c, ok := e.target(id)
+		if !ok {
+			continue
+		}
+		if winutil.MutexBusy(enforce.MutexName(id)) {
+			continue // hay una desinstalación en curso (servicio o TUI)
+		}
+		victims := append(ps, proc.Descendants(all, ps)...)
+		res := proc.Kill(victims)
+		if len(res.Killed) > 0 {
+			e.log.Eventf(logx.Warn, "[%s] procesos finalizados: %s", c.t.DisplayName, strings.Join(res.Killed, ", "))
+			e.aggressiveUntil.Store(time.Now().Add(aggr).UnixNano())
+			e.stateMu.Lock()
+			st := e.state.Get(id)
+			st.Kills += len(res.Killed)
+			st.LastDetected = time.Now()
+			e.dirty = true
+			e.stateMu.Unlock()
+		}
+		for _, p := range ps {
+			if m := e.matched[p.PID]; m != nil {
+				m.fails++
+				if m.fails == 3 {
+					e.log.Warnf("[%s] %s (%d) se resiste a finalizar; se reintentará cada 30 s", c.t.DisplayName, p.Name, p.PID)
+				}
+			}
+		}
+		for _, f := range res.Failed {
+			e.log.Debugf("[%s] fallo al finalizar %s", c.t.DisplayName, f)
+		}
+		if c.t.Action == config.ActionRemove || c.t.CutPersistence || c.t.BlockIFEO {
+			e.request(id, "proceso en ejecución detectado")
+		}
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Cola de aplicación
+
+func (e *Engine) request(id, reason string) {
+	select {
+	case e.reqCh <- request{id, reason}:
+	default: // cola llena: la comprobación periódica lo cubrirá
+	}
+}
+
+func (e *Engine) requestAll(reason string) {
+	for _, c := range e.snapshotTargets() {
+		e.request(c.t.ID, reason)
+	}
+}
+
+func (e *Engine) worker(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case r := <-e.reqCh:
+			if wait := minEnforceGap - time.Since(e.lastRun[r.id]); wait > 0 {
+				e.schedMu.Lock()
+				if !e.scheduled[r.id] {
+					e.scheduled[r.id] = true
+					time.AfterFunc(wait, func() {
+						e.schedMu.Lock()
+						delete(e.scheduled, r.id)
+						e.schedMu.Unlock()
+						e.request(r.id, r.reason)
+					})
+				}
+				e.schedMu.Unlock()
+				continue
+			}
+			e.handle(r)
+		}
+	}
+}
+
+var procGetTickCount64 = windows.NewLazySystemDLL("kernel32.dll").NewProc("GetTickCount64")
+
+func bootTime() time.Time {
+	ms, _, _ := procGetTickCount64.Call()
+	return time.Now().Add(-time.Duration(ms) * time.Millisecond)
+}
+
+func (e *Engine) handle(r request) {
+	c, ok := e.target(r.id)
+	if !ok {
+		return
+	}
+	t := c.t
+	env := discover.NewEnv()
+	pl := discover.BuildPlan(t, env)
+	all, _ := proc.Snapshot()
+	running := enforce.MatchProcs(all, t, pl.InstallDirs)
+	ev := pl.Evidence(running)
+	needIFEO := false
+	if t.BlockIFEO {
+		for _, n := range pl.IFEONames {
+			if !block.IFEOIntact(n) {
+				needIFEO = true
+				break
+			}
+		}
+	}
+	e.stateMu.Lock()
+	st := e.state.Get(t.ID)
+	lastEnforce, pending := st.LastEnforce, len(st.PendingReboot)
+	e.stateMu.Unlock()
+	if len(ev) > 0 && pending > 0 && lastEnforce.After(bootTime()) && onlyFolders(ev) {
+		e.log.Debugf("[%s] solo quedan carpetas pendientes de reinicio", t.DisplayName)
+		ev = nil
+	}
+	if len(ev) == 0 && !needIFEO {
+		e.log.Debugf("[%s] sin rastros (%s)", t.DisplayName, r.reason)
+		return
+	}
+	if len(ev) > 0 {
+		e.log.Eventf(logx.Warn, "[%s] detectado (%s): %s", t.DisplayName, r.reason, strings.Join(ev, "; "))
+	}
+	opts := enforce.Options{
+		Reason:       r.reason,
+		Log:          e.log,
+		SkipOfficial: time.Since(e.officialAt[t.ID]) < officialBackof,
+	}
+	rep := enforce.Enforce(t, opts)
+	now := time.Now()
+	e.lastRun[t.ID] = now
+	if rep.OfficialRan {
+		e.officialAt[t.ID] = now
+	}
+	e.stateMu.Lock()
+	st = e.state.Get(t.ID)
+	st.LastEnforce = now
+	if len(ev) > 0 {
+		st.LastDetected = now
+		st.LastEvidence = ev
+	}
+	st.Enforcements++
+	st.Kills += len(rep.Killed)
+	if rep.OfficialRan {
+		st.LastOfficial = now
+	}
+	if len(rep.Pending) > 0 {
+		st.PendingReboot = rep.Pending
+	} else if len(rep.Remaining) == 0 {
+		st.PendingReboot = nil
+	}
+	st.LastError = strings.Join(rep.Errors, " | ")
+	st.LastEnforceNotes = rep.Remaining
+	e.dirty = true
+	e.stateMu.Unlock()
+	e.saveState()
+}
+
+func onlyFolders(ev []string) bool {
+	for _, x := range ev {
+		if !strings.HasPrefix(x, "carpeta ") {
+			return false
+		}
+	}
+	return true
+}
+
+func (e *Engine) periodic(ctx context.Context) {
+	for {
+		e.mu.RLock()
+		every := time.Duration(e.cfg.FullCheckMinutes) * time.Minute
+		e.mu.RUnlock()
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(every):
+			e.requestAll("comprobación periódica")
+		}
+	}
+}
+
+func (e *Engine) stateSaver(ctx context.Context) {
+	t := time.NewTicker(10 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			e.saveState()
+		}
+	}
+}
+
+func (e *Engine) saveState() {
+	e.stateMu.Lock()
+	defer e.stateMu.Unlock()
+	if !e.dirty {
+		return
+	}
+	// Se conserva solo el estado de objetivos existentes.
+	ids := map[string]bool{}
+	for _, c := range e.snapshotTargets() {
+		ids[c.t.ID] = true
+	}
+	for id := range e.state.Targets {
+		if !ids[id] {
+			delete(e.state.Targets, id)
+		}
+	}
+	if err := config.SaveState(config.StatePath(), e.state); err != nil {
+		e.log.Warnf("no se pudo guardar el estado: %v", err)
+		return
+	}
+	e.dirty = false
+}
