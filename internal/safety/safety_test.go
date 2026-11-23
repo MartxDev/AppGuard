@@ -152,3 +152,11 @@ func TestMisc(t *testing.T) {
 		t.Error("IsRunKey")
 	}
 }
+
+func TestSharedComponentsNotBlocked(t *testing.T) {
+	for _, n := range []string{"crashpad_handler.exe", "notification_helper.exe", "vc_redist.x64.exe", "Update.exe"} {
+		if CanBlockExe(n) == nil {
+			t.Errorf("%q no debería bloquearse por nombre", n)
+		}
+	}
+}

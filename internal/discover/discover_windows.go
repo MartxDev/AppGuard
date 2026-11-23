@@ -507,6 +507,15 @@ func addExtra(res *Result, env *Env, p string, installDirs []string) {
 	res.Target.ExtraPaths = append(res.Target.ExtraPaths, g)
 }
 
+// samePublisher evita confundir apps de otro fabricante con nombre parecido.
+func samePublisher(a, b string) bool {
+	if strings.TrimSpace(a) == "" || strings.TrimSpace(b) == "" {
+		return true
+	}
+	fa, fb := strings.Fields(strings.ToLower(a)), strings.Fields(strings.ToLower(b))
+	return similar(a, b) || (len(fa) > 0 && len(fb) > 0 && fa[0] == fb[0])
+}
+
 func commonSegment(n string) bool {
 	switch strings.ToLower(n) {
 	case "microsoft", "windows", "programs", "temp", "common files", "packages", "google", "mozilla", "apple", "intel", "nvidia", "amd":
@@ -578,7 +587,8 @@ func BuildPlan(t config.Target, env *Env) *Plan {
 		keys[strings.ToLower(u.Key)] = true
 	}
 	for _, p := range env.programs {
-		if keys[strings.ToLower(p.Entry.Key)] || MatchesDisplayName(t.MatchDisplayName, p.DisplayName) || programInDirs(p, install) {
+		byName := MatchesDisplayName(t.MatchDisplayName, p.DisplayName) && samePublisher(t.Publisher, p.Publisher)
+		if keys[strings.ToLower(p.Entry.Key)] || byName || programInDirs(p, install) {
 			pl.Uninstall = append(pl.Uninstall, p.Entry)
 			if loc := wpath.Norm(p.InstallLocation); loc != "" && safety.CheckDeletePath(loc, env.Roots) == nil {
 				install = append(install, loc)

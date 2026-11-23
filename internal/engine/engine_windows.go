@@ -69,6 +69,7 @@ type Engine struct {
 
 	scanner         *proc.Scanner
 	matched         map[uint32]*matchInfo
+	resetMatched    atomic.Bool
 	aggressiveUntil atomic.Int64
 
 	reqCh      chan request
@@ -193,6 +194,7 @@ func (e *Engine) reloadConfig() {
 	e.profiles = env.Profiles
 	e.mu.Unlock()
 	e.scanner.Reset()
+	e.resetMatched.Store(true)
 	if e.regRebuild != 0 {
 		_ = windows.SetEvent(e.regRebuild)
 		_ = windows.SetEvent(e.dirRebuild)
@@ -243,6 +245,9 @@ func (e *Engine) scanOnce() {
 	targets := e.snapshotTargets()
 	if len(targets) == 0 {
 		return
+	}
+	if e.resetMatched.Swap(false) {
+		e.matched = map[uint32]*matchInfo{}
 	}
 	all, fresh, err := e.scanner.Scan()
 	if err != nil {

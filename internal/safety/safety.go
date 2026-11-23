@@ -203,6 +203,17 @@ var GenericNames = []string{
 	"control.exe", "calc.exe", "mspaint.exe", "winword.exe", "excel.exe",
 	"outlook.exe", "teams.exe", "onedrive.exe", "steam.exe", "code.exe",
 	"vssvc.exe", "consent.exe", "bitsadmin.exe", "curl.exe", "wsl.exe",
+	// Componentes compartidos que traen muchas apps (bloquearlos por nombre
+	// afectaría a otras aplicaciones).
+	"crashpad_handler.exe", "notification_helper.exe", "elevation_service.exe",
+	"chrome_proxy.exe", "chrome_pwa_launcher.exe", "squirrel.exe", "elevate.exe",
+	"vc_redist.x64.exe", "vc_redist.x86.exe", "vcredist_x64.exe", "vcredist_x86.exe",
+	"dxsetup.exe", "7z.exe", "7za.exe", "ffmpeg.exe", "aria2c.exe", "wget.exe",
+	"git.exe", "nssm.exe", "winpty-agent.exe", "cefsharp.browsersubprocess.exe",
+	"qtwebengineprocess.exe", "maintenancetool.exe", "crashreporter.exe",
+	"crashhandler.exe", "bugreport.exe", "dotnet.exe", "javaws.exe", "php.exe",
+	"ruby.exe", "perl.exe", "autoit3.exe", "nw.exe", "unins001.exe", "setup64.exe",
+	"install64.exe", "autoupdate.exe", "updatechecker.exe",
 }
 
 // Browsers son navegadores: no se finalizan como "hijos" de un objetivo.
