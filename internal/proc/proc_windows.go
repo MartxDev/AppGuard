@@ -194,9 +194,9 @@ func (s *Scanner) Reset() {
 // Finalización
 
 var (
-	ntdll              = windows.NewLazySystemDLL("ntdll.dll")
-	procNtSuspendProc  = ntdll.NewProc("NtSuspendProcess")
-	selfPID            = windows.GetCurrentProcessId()
+	ntdll             = windows.NewLazySystemDLL("ntdll.dll")
+	procNtSuspendProc = ntdll.NewProc("NtSuspendProcess")
+	selfPID           = windows.GetCurrentProcessId()
 )
 
 func ntSuspend(h windows.Handle) {
