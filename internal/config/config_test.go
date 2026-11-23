@@ -1,0 +1,48 @@
+package config
+
+import (
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestSaveLoad(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "sub", "config.json")
+	c, err := Load(p)
+	if err != nil || len(c.Targets) != 0 || c.PollIntervalMs != 1500 {
+		t.Fatalf("Load por defecto: %+v %v", c, err)
+	}
+	c.Upsert(Target{DisplayName: "Foo App", Enabled: true, ProcessRules: []ProcessRule{{Name: "foo.exe"}},
+		InstallDirs: []string{`C:\Foo`, `c:\foo`}})
+	c.PollIntervalMs = 10
+	if err := Save(p, c); err != nil {
+		t.Fatal(err)
+	}
+	c2, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c2.Targets) != 1 || c2.PollIntervalMs != 200 || c2.Targets[0].Action != ActionRemove {
+		t.Fatalf("Load: %+v", c2)
+	}
+	tg := c2.Targets[0]
+	if !strings.HasPrefix(tg.ID, "foo-app-") || len(tg.InstallDirs) != 1 {
+		t.Fatalf("Normalize: %+v", tg)
+	}
+	if !c2.Remove(tg.ID) || len(c2.Targets) != 0 {
+		t.Fatal("Remove")
+	}
+}
+
+func TestState(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "state.json")
+	s := LoadState(p)
+	s.Get("a").Kills = 3
+	if err := SaveState(p, s); err != nil {
+		t.Fatal(err)
+	}
+	if LoadState(p).Get("a").Kills != 3 {
+		t.Fatal("state")
+	}
+}
