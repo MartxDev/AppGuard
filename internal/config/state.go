@@ -14,7 +14,6 @@ type TargetState struct {
 	LastOfficial     time.Time `json:"lastOfficialUninstall,omitempty"`
 	Kills            int       `json:"kills"`
 	Enforcements     int       `json:"enforcements"`
-	BlockedLaunches  int       `json:"blockedLaunches"`
 	PendingReboot    []string  `json:"pendingReboot,omitempty"`
 	LastEvidence     []string  `json:"lastEvidence,omitempty"`
 	LastError        string    `json:"lastError,omitempty"`

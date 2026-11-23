@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -250,8 +251,41 @@ type jobBasicAccounting struct {
 }
 
 // GlobalMutex adquiere un mutex con nombre global (compartido entre el
-// servicio y la TUI). Devuelve la función para liberarlo.
+// servicio y la TUI). Devuelve la función para liberarlo, que debe llamarse
+// desde la misma goroutine (el hilo del SO queda fijado mientras se posee,
+// porque los mutex de Windows pertenecen a un hilo).
 func GlobalMutex(name string, wait time.Duration) (func(), error) {
+	runtime.LockOSThread()
+	release, err := globalMutex(name, wait)
+	if err != nil {
+		runtime.UnlockOSThread()
+		return nil, err
+	}
+	return func() {
+		release()
+		runtime.UnlockOSThread()
+	}, nil
+}
+
+// MutexBusy indica si otro hilo o proceso posee ahora el mutex global.
+func MutexBusy(name string) bool {
+	n, _ := windows.UTF16PtrFromString(`Global\` + name)
+	h, err := windows.OpenMutex(windows.SYNCHRONIZE|windows.MUTEX_MODIFY_STATE, false, n)
+	if err != nil {
+		return false
+	}
+	defer windows.CloseHandle(h)
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	ev, _ := windows.WaitForSingleObject(h, 0)
+	if ev == windows.WAIT_OBJECT_0 || ev == windows.WAIT_ABANDONED {
+		_ = windows.ReleaseMutex(h)
+		return false
+	}
+	return true
+}
+
+func globalMutex(name string, wait time.Duration) (func(), error) {
 	sd, err := windows.SecurityDescriptorFromString("D:(A;;GA;;;SY)(A;;GA;;;BA)")
 	if err != nil {
 		return nil, err
