@@ -83,7 +83,11 @@ En **Apps vigiladas** ves cada app con sus estadísticas, lo que incluye y los a
 
 ### Desinstalar limpio (sin vigilar)
 
-**Desinstalar limpio** → elige un programa o paquete de la Store → revisa lo que se va a eliminar → **Desinstalar ahora**. AppGuard:
+**Desinstalar limpio** → elige un programa o paquete de la Store → revisa lo que se va a eliminar → **Desinstalar ahora**.
+
+La lista muestra **lo que ocupa cada programa**: el tamaño que declara él mismo (el mismo que enseña Configuración) o, si no lo declara, el de su carpeta de instalación, medido en segundo plano. Puedes **ordenar por tamaño** y **filtrar** (> 100 MB, > 500 MB, > 1 GB) para encontrar lo que más espacio ocupa. Al terminar, la lista se vuelve a leer y lo desinstalado ya no aparece.
+
+AppGuard:
 
 1. cierra sus procesos;
 2. ejecuta su desinstalador oficial en modo silencioso;
@@ -105,6 +109,35 @@ En **Ajustes → Avisos** hay un interruptor general y uno para cada tipo de avi
 
 Puedes probar la interfaz sin tocar nada con `appguard ui --demo`.
 
+### Actualizaciones
+
+AppGuard se actualiza solo desde las versiones publicadas en **GitHub Releases** (`github.com/MartxDev/AppGuard`):
+
+1. El servicio consulta la última versión a los 2 minutos de arrancar y después **cada 6 horas** (solo una petición HTTPS a la API pública de GitHub; no envía datos del equipo).
+2. Si hay una más nueva, descarga el ejecutable de la arquitectura del equipo (x64 o ARM64) y lo **verifica** antes de tocar nada:
+   - su **SHA-256** tiene que coincidir con `checksums.txt` de la misma versión;
+   - si la compilación lleva clave pública, `checksums.txt` tiene que estar **firmado** (ed25519) con su par;
+   - tiene que ser un ejecutable de Windows y, al ejecutarlo, decir que es esa versión.
+3. Lo instala con `appguard setup --quiet --update`: se conservan la configuración, los bloqueos, los accesos directos y la bandeja. Al arrancar la versión nueva, la bandeja avisa de que se ha actualizado.
+4. Si algo falla, se mantiene la versión actual y esa versión no se reintenta sola (sí a mano).
+
+En **Ajustes → Actualizaciones** se puede buscar e instalar a mano (con el progreso de la descarga y el registro del instalador), ver las novedades en GitHub y elegir si se **instalan solas** o **solo avisan**, y si se incluyen las **versiones preliminares** (las marcadas como *pre-release*). Las compilaciones de desarrollo (`git describe` con cambios o commits posteriores a la etiqueta) avisan, pero no se reemplazan solas.
+
+Desde la consola: `appguard update` (o `appguard update --check` para solo comprobar).
+
+#### Publicar una versión
+
+```bash
+git tag v0.2.0
+git push origin v0.2.0
+```
+
+El flujo `.github/workflows/release.yml` compila en Windows, pasa los tests, genera `checksums.txt` y crea la versión con los ejecutables. Una etiqueta con guion (`v0.3.0-rc.1`) se publica como preliminar.
+
+**Firma (recomendada).** Con `go run ./tools/signrelease keygen` se crea un par de claves: la pública va a la **variable** del repositorio `UPDATE_PUBLIC_KEY` (Settings → Secrets and variables → Actions → Variables) y la privada al **secreto** `UPDATE_SIGNING_KEY`. Desde ese momento las versiones se firman y los ejecutables compilados con esa clave solo aceptan versiones firmadas por ella. Guarda la privada también fuera de GitHub: si se pierde, las copias instaladas ya no podrán actualizarse solas.
+
+Para publicar en otro repositorio (por ejemplo, uno público solo con versiones): `UPDATE_REPO=dueño/repo ./build.sh`.
+
 ## Línea de comandos
 
 ```
@@ -112,11 +145,14 @@ appguard                         Abre la interfaz (pide permisos de administrado
 appguard ui [--demo] [--tui] [--page home|targets|block|uninstall|activity|settings]
                                  Igual; --demo usa datos simulados y no cambia nada,
                                  --tui abre la interfaz de texto.
-appguard setup [--quiet] [--no-desktop] [--no-tray]
-                                 Instala o actualiza AppGuard (sin --quiet, con asistente).
+appguard setup [--quiet] [--no-desktop] [--no-tray] [--update]
+                                 Instala o actualiza AppGuard (sin --quiet, con asistente;
+                                 --update conserva los accesos directos y la bandeja).
 appguard uninstall-app [--quiet] [--keep-data]
                                  Desinstala AppGuard por completo.
 appguard tray                    Icono de la bandeja y avisos (se inicia con la sesión).
+appguard update [--check]        Busca la última versión en GitHub y la instala
+                                 (--check solo comprueba).
 appguard install                 Instala o actualiza el servicio y lo inicia.
 appguard uninstall [--purge]     Quita el servicio; --purge también quita bloqueos y datos.
 appguard start | stop | status   Controla el servicio.
@@ -176,6 +212,8 @@ Los cambios del registro se agrupan (un instalador toca muchas claves a la vez) 
 | `C:\ProgramData\AppGuard\logs\blocked.log` | Ejecuciones bloqueadas por IFEO. |
 | `C:\ProgramData\AppGuard\logs\events.jsonl` | Eventos del servicio para los avisos y la pantalla de Actividad. |
 | `%LOCALAPPDATA%\AppGuard\tray.log` | Registro del icono de la bandeja (avisos mostrados). |
+| `C:\ProgramData\AppGuard\update.json` | Estado de las actualizaciones (última comprobación, versión disponible, instalación en curso). |
+| `C:\ProgramData\AppGuard\updates\` | Descarga verificada de la última versión y `install.log` de la última actualización automática. |
 | `C:\ProgramData\AppGuard\backups\` | Copias `.reg` de las claves borradas. Para restaurar una: doble clic o `reg import archivo.reg`. |
 
 Los eventos importantes también van al **Visor de eventos → Registros de Windows → Aplicación**, con origen `AppGuard`.
@@ -251,8 +289,10 @@ internal/app         backend real de las interfaces
 internal/events      eventos del servicio, lectura incremental y agrupado   [con tests]
 internal/tray        icono de la bandeja y avisos de escritorio             [con tests]
 internal/setup       instalador, actualización y desinstalación de AppGuard
+internal/update      actualizaciones desde GitHub Releases (versión, descarga verificada, firma) [con tests]
 internal/brand       logo vectorial (PNG, ICO, SVG)                         [con tests]
 tools/genassets      genera assets/ y los recursos .syso del ejecutable
+tools/signrelease    claves y firma de checksums.txt para las actualizaciones
 internal/winutil     utilidades Win32 (registro, privilegios, Job Objects, ACL...)
 internal/logx        log con rotación y Visor de eventos
 ```
