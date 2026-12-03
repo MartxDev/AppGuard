@@ -53,6 +53,9 @@ func (v *targetsView) load() {
 	a := v.a
 	a.async(func() func() {
 		cfg, err := a.b.LoadConfig()
+		if cfg != nil {
+			a.icons.know(cfg.Targets...)
+		}
 		st := a.b.LoadState()
 		evs, _ := a.b.RecentEvents(500)
 		return func() {
@@ -210,7 +213,7 @@ func (v *targetsView) row(gtx C, t config.Target) D {
 	return layout.Inset{Top: 9, Bottom: 9, Left: 10, Right: 10}.Layout(gtx, func(gtx C) D {
 		return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(func(gtx C) D {
-				d := a.monogram(gtx, t.DisplayName, 36)
+				d := a.appIcon(gtx, t, 36)
 				// Punto de estado en la esquina, con un aro del color de fondo.
 				ring, in := gtx.Dp(14), gtx.Dp(10)
 				x, y := d.Size.X-ring+gtx.Dp(3), d.Size.Y-ring+gtx.Dp(3)
@@ -332,7 +335,7 @@ func (v *targetsView) detailPane(gtx C) D {
 		func(gtx C) D {
 			return layout.Inset{Bottom: 18}.Layout(gtx, func(gtx C) D {
 				return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(func(gtx C) D { return a.monogram(gtx, t.DisplayName, 54) }),
+					layout.Rigid(func(gtx C) D { return a.appIcon(gtx, *t, 54) }),
 					layout.Rigid(spacer(16, 0)),
 					layout.Flexed(1, func(gtx C) D {
 						return layout.Flex{Axis: layout.Vertical}.Layout(gtx,

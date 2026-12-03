@@ -96,9 +96,10 @@ func loadFonts() []font.FontFace {
 			{"segoeui.ttf", faceUI, font.Normal, font.Regular},
 			{"seguisb.ttf", faceUI, font.SemiBold, font.Regular},
 			{"segoeuib.ttf", faceUI, font.Bold, font.Regular},
-			{"segoeuii.ttf", faceUI, font.Normal, font.Italic},
-			{"seguisym.ttf", "Symbols", font.Normal, font.Regular}, // reserva para ✓, →…
 		}
+		// Sin cursiva ni Segoe UI Symbol: no se usan y cada fuente cargada
+		// ocupa varios MB en memoria (se analizan todos sus glifos). ✓ y ✗
+		// se sustituyen al dibujar (ver glyphSafe).
 		mono := []fontFile{{"CascadiaMono.ttf", faceMono, font.Normal, font.Regular}, {"consola.ttf", faceMono, font.Normal, font.Regular}}
 		for _, f := range files {
 			out = append(out, parseFont(filepath.Join(dir, f.file), f)...)
@@ -111,13 +112,18 @@ func loadFonts() []font.FontFace {
 		}
 	}
 	// Reserva: Go Font (embebida). Si no hay fuentes del sistema, pasa a ser
-	// la principal; si las hay, solo cubre glifos que falten.
+	// la principal (toda la familia); si las hay, basta su variante normal
+	// para los glifos que falten.
 	hasUI, hasMono := false, false
 	for _, f := range out {
 		hasUI = hasUI || f.Font.Typeface == faceUI
 		hasMono = hasMono || f.Font.Typeface == faceMono
 	}
-	for _, f := range gofont.Collection() {
+	fallback := gofont.Regular()
+	if !hasUI || !hasMono {
+		fallback = gofont.Collection()
+	}
+	for _, f := range fallback {
 		fam := string(f.Font.Typeface)
 		if strings.Contains(fam, "Smallcaps") {
 			continue
@@ -177,3 +183,17 @@ func (c colorName) c() color.NRGBA {
 	}
 	return colMuted
 }
+
+// glyphSafe cambia los signos que no tienen las fuentes cargadas: ✓ solo
+// existe en la monoespaciada y ✗ en ninguna.
+func glyphSafe(s string, mono bool) string {
+	if !strings.ContainsAny(s, "✓✗") {
+		return s
+	}
+	if mono {
+		return strings.ReplaceAll(s, "✗", "×")
+	}
+	return glyphReplacer.Replace(s)
+}
+
+var glyphReplacer = strings.NewReplacer("✓ ", "", "✓", "", "✗", "×")

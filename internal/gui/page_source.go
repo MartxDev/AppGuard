@@ -516,7 +516,7 @@ func (p *programPicker) row(gtx C, it *progItem) D {
 	}
 	return layout.Inset{Top: 8, Bottom: 8, Left: 10, Right: 10}.Layout(gtx, func(gtx C) D {
 		return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-			layout.Rigid(iconW(ic, 16, colMuted)),
+			layout.Rigid(func(gtx C) D { return a.programIcon(gtx, it.prog, ic, 24) }),
 			layout.Rigid(spacer(12, 0)),
 			layout.Flexed(1, func(gtx C) D {
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,

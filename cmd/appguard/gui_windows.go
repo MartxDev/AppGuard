@@ -131,13 +131,18 @@ func ui(args []string) int {
 	opts := gui.Options{Backend: b, Version: version, Page: flagValue(args, "--page")}
 	if !demo {
 		setup.CleanupOldCopies()
+		go setup.StopOrphanUIs()
 		opts.Setup = setupAdapter{}
 		opts.Updater = updaterAdapter{}
 	}
 	opts.ConfirmUninstall = hasFlag(args, "--uninstall")
-	if err := gui.Run(opts); err != nil {
-		messageBox("La interfaz se cerró por un error:\n\n"+firstLine(err.Error()), true)
+	opts.OnError = func(err error) {
 		logCrash(err)
+		messageBox("La interfaz se cerró por un error:\n\n"+firstLine(err.Error()), true)
+	}
+	// Run termina el proceso al cerrar la ventana.
+	if err := gui.Run(opts); err != nil {
+		opts.OnError(err)
 		return 1
 	}
 	return 0

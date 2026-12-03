@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"image"
 	"io"
+	"os"
+	"path/filepath"
 	"runtime/debug"
 	"strings"
 	"sync"
@@ -76,6 +78,9 @@ type Options struct {
 	ConfirmUninstall bool
 	// OnWindow recibe el identificador nativo de la ventana (HWND en Windows).
 	OnWindow func(handle uintptr)
+	// OnError recibe el error si la interfaz se cierra por un fallo (antes de
+	// terminar el proceso).
+	OnError func(error)
 	// Updater busca e instala versiones nuevas (nil = sin actualizaciones;
 	// en modo demo se simula).
 	Updater Updater
@@ -143,15 +148,22 @@ type App struct {
 	backBtn                  widget.Clickable
 	sideBtn                  widget.Clickable
 	closing                  bool
-	hwnd                     uintptr // ventana nativa (para los diálogos de archivo)
+	hwnd                     uintptr   // ventana nativa (para los diálogos de archivo)
+	icons                    *appIcons // iconos reales de las apps
 	// footerH: alto de la barra de acciones fija de la vista actual (si la
 	// tiene), para que los avisos flotantes no la tapen.
 	footerH int
 }
 
-// Run abre la ventana y bloquea hasta que se cierra.
+// Run abre la ventana. Al cerrarla termina el proceso: app.Main de Gio no
+// vuelve nunca en Windows, así que sin la salida explícita el proceso se
+// quedaría vivo en segundo plano tras cada cierre. Si la interfaz falla, se
+// llama antes a opts.OnError.
 func Run(opts Options) error {
 	app.ID = WindowClass
+	// La interfaz asigna mucho por fotograma pero retiene poco: un recolector
+	// algo más frecuente mantiene la memoria baja sin coste apreciable.
+	debug.SetGCPercent(50)
 	a := newApp(opts, new(app.Window))
 	a.w.Option(
 		app.Title(brand.Name),
@@ -161,16 +173,29 @@ func Run(opts Options) error {
 	)
 	go a.ticker()
 
-	errc := make(chan error, 1)
-	go func() { errc <- a.loop() }()
-	app.Main()
-	return <-errc
+	go func() {
+		code := 0
+		if err := a.loop(); err != nil {
+			code = 1
+			if opts.OnError != nil {
+				opts.OnError(err)
+			}
+		}
+		os.Exit(code)
+	}()
+	app.Main() // no vuelve
+	return nil
 }
 
 // newApp prepara el estado de la interfaz. w puede ser nil (renderizado sin
 // ventana, en los tests).
 func newApp(opts Options, w *app.Window) *App {
 	a := &App{b: opts.Backend, opts: opts, th: newTheme(), notify: config.DefaultNotifications(), svc: "…", w: w}
+	if a.b.IsDemo() {
+		a.icons = newAppIcons("") // la demo no guarda nada
+	} else {
+		a.icons = newAppIcons(filepath.Join(config.DataDir(), "icons"))
+	}
 	a.buildSections()
 	a.pal = newPalette(a)
 	if opts.Setup != nil {

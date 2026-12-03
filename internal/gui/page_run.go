@@ -64,6 +64,9 @@ func newRun(a *App, t config.Target, mode runMode, save bool) *runView {
 	v.list.Axis = layout.Vertical
 	v.list.ScrollToEnd = true
 	v.page.Axis = layout.Vertical
+	// El icono se saca antes de empezar: al desinstalar, el ejecutable
+	// desaparece.
+	a.icons.preload(t)
 	v.start()
 	return v
 }
@@ -395,7 +398,7 @@ func (v *runView) head(gtx C) D {
 	}
 	return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 		layout.Rigid(func(gtx C) D {
-			d := a.monogram(gtx, v.t.DisplayName, 56)
+			d := a.appIcon(gtx, v.t, 56)
 			b := gtx.Dp(26)
 			x, y := d.Size.X-b+gtx.Dp(7), d.Size.Y-b+gtx.Dp(7)
 			paint.FillShape(gtx.Ops, colBg, clip.Ellipse{Min: image.Pt(x, y), Max: image.Pt(x+b, y+b)}.Op(gtx.Ops))

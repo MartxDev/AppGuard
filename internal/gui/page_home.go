@@ -51,6 +51,9 @@ func (v *homeView) load() {
 	a := v.a
 	a.async(func() func() {
 		cfg, _ := a.b.LoadConfig()
+		if cfg != nil {
+			a.icons.know(cfg.Targets...)
+		}
 		st := a.b.LoadState()
 		evs, _ := a.b.RecentEvents(500)
 		reps, _ := a.b.Reports(200)
@@ -532,7 +535,7 @@ func (a *App) eventRow(gtx C, e events.Event) D {
 	gtx.Constraints.Min.X = gtx.Constraints.Max.X
 	return layout.Inset{Top: 11, Bottom: 11, Left: 18, Right: 18}.Layout(gtx, func(gtx C) D {
 		return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-			layout.Rigid(func(gtx C) D { return a.monogram(gtx, name, 32) }),
+			layout.Rigid(func(gtx C) D { return a.appIconByID(gtx, e.TargetID, name, 32) }),
 			layout.Rigid(spacer(14, 0)),
 			layout.Flexed(1, func(gtx C) D {
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,

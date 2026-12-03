@@ -26,7 +26,7 @@ type iconName string
 
 const (
 	icHome        iconName = "M3 10 L12 3 L21 10 L21 21 L15 21 L15 14 L9 14 L9 21 L3 21 Z"
-	icShield      iconName = "M12 22 C12 22 20 18 20 12 L20 5 L12 2 L4 5 L4 12 C4 18 12 22 12 22 Z M9 12 L11 14 L15 10"
+	icShield      iconName = "M12 22 C16.5 20 20 16.5 20 12 L20 5 L12 2 L4 5 L4 12 C4 16.5 7.5 20 12 22 Z M9 12 L11 14 L15 10"
 	icBan         iconName = "O 12 12 10 M4.9 4.9 L19.1 19.1"
 	icTrash       iconName = "M3 6 H21 M19 6 V20 C19 21 18 22 17 22 H7 C6 22 5 21 5 20 V6 M8 6 V4 C8 3 9 2 10 2 H14 C15 2 16 3 16 4 V6 M10 11 V17 M14 11 V17"
 	icActivity    iconName = "M22 12 H18 L15 21 L9 3 L6 12 H2"
@@ -70,7 +70,7 @@ const (
 	icUpload      iconName = "M21 15 V19 C21 20 20 21 19 21 H5 C4 21 3 20 3 19 V15 M17 8 L12 3 L7 8 M12 3 V15"
 	icUndo        iconName = "M3 7 V13 H9 M3 13 C5.5 8 9 6 13 6 C17.4 6 21 9.6 21 14 C21 18.4 17.4 22 13 22"
 	icBook        iconName = "M4 19.5 C4 18.1 5.1 17 6.5 17 H20 V2 H6.5 C5.1 2 4 3.1 4 4.5 Z M4 19.5 C4 20.9 5.1 22 6.5 22 H20 V17"
-	icShieldShape iconName = "M12 22 C12 22 20 18 20 12 L20 5 L12 2 L4 5 L4 12 C4 18 12 22 12 22 Z"
+	icShieldShape iconName = "M12 22 C16.5 20 20 16.5 20 12 L20 5 L12 2 L4 5 L4 12 C4 16.5 7.5 20 12 22 Z"
 	icShieldOK    iconName = "M8.5 12.5 L11 15 L15.5 10"
 	icShieldBang  iconName = "M12 8 V13 M12 16.4 V16.6"
 	icShieldPause iconName = "M10 9 V15 M14 9 V15"

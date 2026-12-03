@@ -108,7 +108,7 @@ type textStyle struct {
 }
 
 func (a *App) text(gtx C, st textStyle, s string) D {
-	l := material.Label(a.th, st.size, s)
+	l := material.Label(a.th, st.size, glyphSafe(s, st.mono))
 	l.Color = st.color
 	l.Font.Weight = st.weight
 	if st.mono {

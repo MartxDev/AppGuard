@@ -117,6 +117,7 @@ func Install(opts Options, out io.Writer) error {
 	if n := stopTrayAgents(self); n > 0 {
 		say(out, "Cerrados %d agentes de la bandeja para actualizar.", n)
 	}
+	StopOrphanUIs() // copias de la interfaz que se quedaron abiertas sin ventana
 	// 2. Copiar el ejecutable (el servicio lo detiene service.Install si hace falta).
 	// Si ya había una versión instalada, se guarda una copia para volver a
 	// ella si la nueva no consigue arrancar el servicio.
