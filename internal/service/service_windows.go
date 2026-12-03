@@ -186,7 +186,7 @@ func PrepareDataDir() error {
 }
 
 // BlockedLogPath es el registro de ejecuciones bloqueadas por IFEO.
-func BlockedLogPath() string { return wpath.Join(config.LogDir(), "blocked.log") }
+func BlockedLogPath() string { return config.BlockedLogPath() }
 
 // Install instala (o actualiza) el servicio y lo inicia.
 func Install(out io.Writer) error {

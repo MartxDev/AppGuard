@@ -43,6 +43,9 @@ func LogDir() string { return wpath.Join(DataDir(), "logs") }
 // LogPath es el log principal.
 func LogPath() string { return wpath.Join(LogDir(), "appguard.log") }
 
+// BlockedLogPath es el registro de ejecuciones bloqueadas por IFEO.
+func BlockedLogPath() string { return wpath.Join(LogDir(), "blocked.log") }
+
 // EventsPath es el canal de eventos del servicio para los avisos.
 func EventsPath() string { return wpath.Join(LogDir(), "events.jsonl") }
 

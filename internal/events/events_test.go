@@ -117,3 +117,9 @@ func TestTexts(t *testing.T) {
 		t.Fatal(e.Body())
 	}
 }
+
+func TestParseBOM(t *testing.T) {
+	if _, ok := Parse("\ufeff{\"k\":\"kill\",\"target\":\"Foo\"}"); !ok {
+		t.Fatal("una línea con BOM debe leerse")
+	}
+}

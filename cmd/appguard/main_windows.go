@@ -5,8 +5,10 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"strings"
 	"time"
 
@@ -18,6 +20,7 @@ import (
 	"appguard/internal/enforce"
 	"appguard/internal/logx"
 	"appguard/internal/service"
+	"appguard/internal/tray"
 	"appguard/internal/tui"
 	"appguard/internal/winutil"
 )
@@ -41,8 +44,11 @@ func run(cmd string, args []string) int {
 		}
 		return 0
 	}
-	if cmd == "blocked" {
+	switch cmd {
+	case "blocked":
 		return blocked(args)
+	case "tray":
+		return trayAgent()
 	}
 	pause := hasFlag(args, "--pause")
 	if needsAdmin(cmd, args) && !winutil.IsElevated() {
@@ -240,4 +246,31 @@ func blocked(args []string) int {
 		el.Close()
 	}
 	return 1
+}
+
+// trayAgent ejecuta el icono de la bandeja y los avisos (sesión del usuario,
+// sin privilegios). Lo lanza el inicio automático que crea el instalador.
+func trayAgent() int {
+	err := tray.Run(tray.Options{Open: openUI})
+	if errors.Is(err, tray.ErrAlreadyRunning) {
+		return 0
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "Error:", err)
+		return 1
+	}
+	return 0
+}
+
+// openUI abre la interfaz gráfica (pedirá permisos de administrador).
+func openUI(page string) {
+	exe, err := os.Executable()
+	if err != nil {
+		return
+	}
+	args := []string{"ui"}
+	if page != "" {
+		args = append(args, "--page", page)
+	}
+	_ = exec.Command(exe, args...).Start()
 }

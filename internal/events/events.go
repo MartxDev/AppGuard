@@ -149,7 +149,7 @@ func (w *Writer) Append(e Event) error {
 // Parse lee una línea de events.jsonl.
 func Parse(line string) (Event, bool) {
 	var e Event
-	line = strings.TrimSpace(line)
+	line = strings.TrimSpace(strings.TrimPrefix(line, "\ufeff"))
 	if line == "" || json.Unmarshal([]byte(line), &e) != nil || e.Kind == "" {
 		return Event{}, false
 	}
@@ -161,7 +161,7 @@ func Parse(line string) (Event, bool) {
 //
 //	2024-05-01 10:00:00 bloqueado C:\Foo\foo.exe --arg (usuario PC\ana)
 func ParseBlocked(line string) (Event, bool) {
-	line = strings.TrimSpace(line)
+	line = strings.TrimSpace(strings.TrimPrefix(line, "\ufeff"))
 	if len(line) < 20 {
 		return Event{}, false
 	}
