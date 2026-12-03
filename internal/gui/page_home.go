@@ -28,6 +28,7 @@ type homeView struct {
 	actBlock, actUninstall, actActivity widget.Clickable
 	svcInstall, svcStart, seeAll        widget.Clickable
 	busy                                bool
+	upd                                 updBanner
 }
 
 func newHome(a *App) *homeView { return &homeView{a: a} }
@@ -95,6 +96,7 @@ func (v *homeView) Layout(gtx C) D {
 	return a.scrollPage(gtx, &v.list,
 		v.hero,
 		gap(20),
+		func(gtx C) D { return a.updateBanner(gtx, &v.upd) },
 		v.serviceBanner,
 		v.stats,
 		gap(28),

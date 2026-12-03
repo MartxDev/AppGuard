@@ -73,6 +73,9 @@ type Options struct {
 	ConfirmUninstall bool
 	// OnWindow recibe el identificador nativo de la ventana (HWND en Windows).
 	OnWindow func(handle uintptr)
+	// Updater busca e instala versiones nuevas (nil = sin actualizaciones;
+	// en modo demo se simula).
+	Updater Updater
 }
 
 // View es una pantalla dentro de una sección.
@@ -118,6 +121,8 @@ type App struct {
 	eventsSeen bool
 	installing bool // asistente de instalación a pantalla completa
 	wizard     *setupWizard
+	upd        Updater
+	updS       updState
 
 	toasts []*toast
 	pal    *palette
@@ -170,7 +175,12 @@ func newApp(opts Options, w *app.Window) *App {
 	if opts.ConfirmUninstall {
 		a.askSelfUninstall()
 	}
+	a.upd = opts.Updater
+	if a.upd == nil && a.b.IsDemo() {
+		a.upd = newDemoUpdater(opts.Version)
+	}
 	a.refreshGlobal()
+	a.loadUpdates()
 	return a
 }
 
@@ -325,10 +335,19 @@ func (a *App) newEvents(evs []events.Event) {
 		a.eventsSeen = true
 		return
 	}
+	for _, e := range fresh {
+		if e.Kind.IsUpdate() {
+			a.loadUpdates() // el servicio ha comprobado o instalado
+			break
+		}
+	}
 	if !a.notify.Enabled {
 		return
 	}
 	for _, e := range fresh {
+		if e.Kind == events.KindUpdated {
+			continue // lo dice ya la propia ventana nueva
+		}
 		if (e.Kind == events.KindKill && !a.notify.Kills) || (e.Kind == events.KindRemoved && !a.notify.Removals) ||
 			(e.Kind == events.KindBlocked && !a.notify.BlockedLaunch) {
 			continue

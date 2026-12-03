@@ -138,6 +138,7 @@ func ui(args []string) int {
 	if !demo {
 		setup.CleanupOldCopies()
 		opts.Setup = setupAdapter{}
+		opts.Updater = updaterAdapter{}
 	}
 	opts.ConfirmUninstall = hasFlag(args, "--uninstall")
 	if err := gui.Run(opts); err != nil {
@@ -183,6 +184,40 @@ func setupCmd(args []string) int {
 		return 1
 	}
 	return 0
+}
+
+// updaterAdapter conecta la interfaz con internal/update.
+type updaterAdapter struct{}
+
+func (updaterAdapter) Repo() string { return update.Repo }
+
+func (updaterAdapter) Status() update.Status { return update.LoadStatus(config.UpdateStatusPath()) }
+
+func (updaterAdapter) Check(prerelease bool) (update.Status, error) {
+	c := update.NewClient()
+	c.Prerelease = prerelease
+	st, _, err := c.Check(context.Background(), config.UpdateStatusPath())
+	return st, err
+}
+
+func (updaterAdapter) Install(prerelease bool, progress func(done, total int64), out io.Writer) error {
+	ctx := context.Background()
+	c := update.NewClient()
+	c.Prerelease = prerelease
+	st, rel, err := c.Check(ctx, config.UpdateStatusPath())
+	if err != nil {
+		return err
+	}
+	if !st.Available {
+		return fmt.Errorf("ya tienes la última versión (%s)", st.Latest)
+	}
+	exe, err := update.Prepare(ctx, c, rel, progress)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "Versión %s descargada y verificada (SHA-256 correcto).\n", st.Latest)
+	update.MarkPending(st.Latest)
+	return update.Install(exe, out)
 }
 
 // updateCmd busca la última versión en GitHub y la instala.

@@ -136,11 +136,13 @@ func VerifySignature(data, sig []byte, pubB64 string) error {
 	return nil
 }
 
-// FirstLines recorta las notas de la versión para mostrarlas.
+// FirstLines recorta las notas de la versión (markdown) para mostrarlas:
+// sin viñetas, títulos ni énfasis.
 func FirstLines(s string, n int) string {
 	var out []string
+	md := strings.NewReplacer("**", "", "__", "", "`", "")
 	for _, l := range strings.Split(strings.ReplaceAll(s, "\r", ""), "\n") {
-		l = strings.TrimSpace(l)
+		l = md.Replace(strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(l), "-*+#>")))
 		if l == "" {
 			continue
 		}

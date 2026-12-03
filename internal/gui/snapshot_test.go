@@ -201,6 +201,29 @@ func TestRenderScreens(t *testing.T) {
 	r.shot("09-actividad", 500*time.Millisecond)
 	r.a.goPage("settings")
 	r.shot("10-ajustes", 500*time.Millisecond)
+	if sv, ok := r.a.section().top().(*settingsView); ok {
+		sv.list.Position.First, sv.list.Position.Offset = 7, 0
+		r.shot("10a-ajustes-actualizaciones", 300*time.Millisecond)
+		sv.list.Position.First = 0
+	}
+	// Actualización (simulada): aviso, descarga verificada e instalación.
+	if !r.a.updateAvailable() {
+		t.Fatal("la demo debía ofrecer una versión nueva")
+	}
+	uv := newUpdateView(r.a)
+	r.a.push(uv)
+	r.shot("10b-actualizando", 700*time.Millisecond)
+	r.shot("10c-actualizado", 3*time.Second)
+	if uv.stage != updDone || len(uv.lines) == 0 {
+		t.Fatalf("la actualización de la demo no terminó (etapa %d, %d líneas, %s)", uv.stage, len(uv.lines), uv.err)
+	}
+	if r.a.updateAvailable() {
+		t.Fatal("tras actualizar no debe seguir ofreciéndose la versión")
+	}
+	r.a.goRoot("settings")
+	if _, ok := r.a.section().top().(*settingsView); !ok {
+		t.Fatalf("tras actualizar, Ajustes debía volver a su raíz y muestra %T", r.a.section().top())
+	}
 
 	// Capas: paleta de comandos y diálogo.
 	r.a.goPage("home")

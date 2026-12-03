@@ -2,7 +2,11 @@
 
 package gui
 
-import "gioui.org/io/event"
+import (
+	"errors"
+
+	"gioui.org/io/event"
+)
 
 func viewHandle(event.Event) (uintptr, bool) { return 0, false }
 
@@ -10,3 +14,5 @@ func styleWindow(uintptr) {}
 
 // FocusExisting no hace nada fuera de Windows.
 func FocusExisting() bool { return false }
+
+func openURL(url string) error { return errors.New("no disponible en este sistema: " + url) }

@@ -45,7 +45,8 @@ type Options struct {
 	Poll time.Duration
 }
 
-type note struct{ title, body string }
+// note es un aviso; page es la sección que abre al hacer clic.
+type note struct{ title, body, page string }
 
 type agent struct {
 	opts           Options
@@ -54,9 +55,10 @@ type agent struct {
 	iconSm, iconLg windows.Handle
 	taskbarCreated uint32
 
-	mu       sync.Mutex
-	queue    []note
-	pausedTo time.Time
+	mu        sync.Mutex
+	queue     []note
+	pausedTo  time.Time
+	clickPage string // sección que abre el clic en el último aviso
 }
 
 // LogPath es el registro del agente (en el perfil del usuario: el agente no
@@ -193,6 +195,12 @@ func (a *agent) showNote(n note) {
 		a.log.Warnf("no se pudo mostrar el aviso %q: %v", n.title, err)
 		return
 	}
+	a.mu.Lock()
+	a.clickPage = n.page
+	if a.clickPage == "" {
+		a.clickPage = "activity"
+	}
+	a.mu.Unlock()
 	a.log.Infof("aviso: %s — %s", n.title, n.body)
 }
 
@@ -265,7 +273,13 @@ func wndProc(hwnd, umsg, wparam, lparam uintptr) uintptr {
 		case ninSelect, ninKeySelect, wmLButtonDblClk:
 			go a.opts.Open("")
 		case ninBalloonClick:
-			go a.opts.Open("activity")
+			a.mu.Lock()
+			page := a.clickPage
+			a.mu.Unlock()
+			if page == "" {
+				page = "activity"
+			}
+			go a.opts.Open(page)
 		}
 		return 0
 	case wmShowNote:
@@ -357,6 +371,10 @@ func (a *agent) watch(stop <-chan struct{}) {
 			for _, l := range lines {
 				e, ok := events.Parse(l)
 				if !ok {
+					continue
+				}
+				if e.Kind == events.KindUpdateAvailable && n.Enabled && !a.paused() {
+					a.post(note{title: e.Title(), body: e.Body(), page: "settings"})
 					continue
 				}
 				if (e.Kind == events.KindKill && n.Kills) || (e.Kind == events.KindRemoved && n.Removals) {

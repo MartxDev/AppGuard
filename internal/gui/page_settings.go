@@ -28,6 +28,7 @@ type settingsView struct {
 
 	uninstallApp widget.Clickable
 	testNotify   widget.Clickable
+	upd          updCard
 }
 
 func newSettings(a *App) *settingsView {
@@ -157,6 +158,7 @@ func (v *settingsView) handle(gtx C) {
 	if v.uninstallApp.Clicked(gtx) {
 		a.askSelfUninstall()
 	}
+	v.handleUpdates(gtx)
 }
 
 func (v *settingsView) Layout(gtx C) D {
@@ -167,7 +169,7 @@ func (v *settingsView) Layout(gtx C) D {
 	}
 	v.handle(gtx)
 	return a.scrollPage(gtx, &v.list,
-		a.header("Ajustes", "Avisos, servicio de vigilancia e instalación."),
+		a.header("Ajustes", "Avisos, servicio de vigilancia, actualizaciones e instalación."),
 		a.sectionTitle("Avisos"),
 		v.notifyCard,
 		gap(24),
@@ -176,6 +178,9 @@ func (v *settingsView) Layout(gtx C) D {
 		gap(24),
 		a.sectionTitle("Funcionamiento"),
 		v.tuningCard,
+		gap(24),
+		a.sectionTitle("Actualizaciones"),
+		v.updatesCard,
 		gap(24),
 		a.sectionTitle("Instalación"),
 		v.installCard,

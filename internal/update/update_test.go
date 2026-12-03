@@ -278,3 +278,10 @@ func TestLiveGitHub(t *testing.T) {
 	fi, _ := os.Stat(p)
 	t.Logf("descargado y verificado: %s (%d bytes)", filepath.Base(p), fi.Size())
 }
+
+func TestFirstLines(t *testing.T) {
+	got := FirstLines("## Novedades\r\n\n- **Tamaño** de cada programa\n* Arreglos en `setup`\n- Tercera\n", 3)
+	if got != "Novedades\nTamaño de cada programa\nArreglos en setup" {
+		t.Fatalf("FirstLines: %q", got)
+	}
+}

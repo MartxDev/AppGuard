@@ -94,6 +94,15 @@ func (a *App) commands() []*command {
 	default:
 		cs = append(cs, &command{title: "Iniciar el servicio", hint: "Servicio", icon: icPlay, run: svc("start", "Servicio iniciado")})
 	}
+	if a.upd != nil {
+		if a.updateAvailable() {
+			cs = append(cs, &command{title: "Instalar AppGuard " + a.updS.st.Latest, hint: "Actualizaciones", icon: icDownload, run: func() {
+				a.goRoot("settings")
+				a.push(newUpdateView(a))
+			}})
+		}
+		cs = append(cs, &command{title: "Buscar actualizaciones", hint: "Actualizaciones", icon: icDownload, run: func() { a.checkUpdates(true) }})
+	}
 	cs = append(cs, &command{title: "Actualizar estado", hint: "", icon: icRefresh, run: func() {
 		a.refreshGlobal()
 		a.showTop()

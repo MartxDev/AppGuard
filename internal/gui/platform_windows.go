@@ -3,6 +3,8 @@
 package gui
 
 import (
+	"fmt"
+	"strings"
 	"unsafe"
 
 	"gioui.org/app"
@@ -68,4 +70,12 @@ func FocusExisting() bool {
 	}
 	_, _, _ = procSetForeground.Call(h)
 	return true
+}
+
+// openURL abre una dirección https en el navegador predeterminado.
+func openURL(url string) error {
+	if !strings.HasPrefix(url, "https://") {
+		return fmt.Errorf("dirección no válida: %s", url)
+	}
+	return windows.ShellExecute(0, windows.StringToUTF16Ptr("open"), windows.StringToUTF16Ptr(url), nil, nil, windows.SW_SHOWNORMAL)
 }
