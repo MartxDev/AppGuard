@@ -67,6 +67,9 @@ const (
 	icList     iconName = "M8 6 H21 M8 12 H21 M8 18 H21 M3 6 H4 M3 12 H4 M3 18 H4"
 	icBars     iconName = "M12 20 V10 M18 20 V4 M6 20 V16"
 	icDrive    iconName = "M22 12 H2 M5.5 5 L2 12 V18 C2 19 3 20 4 20 H20 C21 20 22 19 22 18 V12 L18.5 5 C18.2 4.4 17.5 4 16.8 4 H7.2 C6.5 4 5.8 4.4 5.5 5 Z M6 16 H6.5 M10 16 H10.5"
+	icUpload   iconName = "M21 15 V19 C21 20 20 21 19 21 H5 C4 21 3 20 3 19 V15 M17 8 L12 3 L7 8 M12 3 V15"
+	icUndo     iconName = "M3 7 V13 H9 M3 13 C5.5 8 9 6 13 6 C17.4 6 21 9.6 21 14 C21 18.4 17.4 22 13 22"
+	icBook     iconName = "M4 19.5 C4 18.1 5.1 17 6.5 17 H20 V2 H6.5 C5.1 2 4 3.1 4 4.5 Z M4 19.5 C4 20.9 5.1 22 6.5 22 H20 V17"
 	icLogOut   iconName = "M9 21 H5 C4 21 3 20 3 19 V5 C3 4 4 3 5 3 H9 M16 17 L21 12 L16 7 M21 12 H9"
 )
 

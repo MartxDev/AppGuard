@@ -361,3 +361,30 @@ func FileHint(path string) string {
 	}
 	return strings.Join(hints, ",")
 }
+
+// ErrRestorePointSkipped indica que Windows no ha creado el punto de
+// restauración porque ya hay uno de las últimas 24 horas (límite de Windows).
+var ErrRestorePointSkipped = errors.New("Windows ya creó un punto de restauración en las últimas 24 horas y no permite otro todavía")
+
+// CreateRestorePoint crea un punto de restauración del sistema. Falla si la
+// Protección del sistema está desactivada en la unidad de Windows.
+func CreateRestorePoint(desc string) error {
+	desc = strings.ReplaceAll(desc, "'", "''")
+	script := `$ErrorActionPreference='Stop';` +
+		`function Last{(@(Get-ComputerRestorePoint -ErrorAction SilentlyContinue)|Measure-Object SequenceNumber -Maximum).Maximum};` +
+		`$b=Last;` +
+		`Checkpoint-Computer -Description '` + desc + `' -RestorePointType APPLICATION_UNINSTALL -WarningAction SilentlyContinue;` +
+		`if((Last) -eq $b){exit 3}`
+	out, err := PowerShell(5*time.Minute, script)
+	if err != nil {
+		var ee *exec.ExitError
+		if errors.As(err, &ee) && ee.ExitCode() == 3 {
+			return ErrRestorePointSkipped
+		}
+		if strings.Contains(strings.ToLower(out), "disabled") || strings.Contains(strings.ToLower(out), "desactivad") {
+			return errors.New("la Protección del sistema está desactivada en la unidad de Windows")
+		}
+		return err
+	}
+	return nil
+}

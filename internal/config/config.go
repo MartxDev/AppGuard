@@ -179,7 +179,38 @@ type Config struct {
 	FullCheckMinutes     int            `json:"fullCheckMinutes"`
 	Notifications        *Notifications `json:"notifications,omitempty"`
 	Updates              *Updates       `json:"updates,omitempty"`
-	Targets              []Target       `json:"targets"`
+	// RestorePoint: crear un punto de restauración de Windows antes de
+	// desinstalar a fondo desde la interfaz (nil = sí).
+	RestorePoint *bool    `json:"restorePoint,omitempty"`
+	Targets      []Target `json:"targets"`
+}
+
+// WantsRestorePoint indica si hay que crear un punto de restauración antes
+// de desinstalar (por defecto, sí).
+func (c *Config) WantsRestorePoint() bool {
+	return c == nil || c.RestorePoint == nil || *c.RestorePoint
+}
+
+// MergeTargets añade a c las apps de src (las importadas de otro equipo):
+// las que tienen el mismo id sustituyen a las existentes. Los ajustes de c
+// (avisos, actualizaciones...) no cambian.
+func (c *Config) MergeTargets(src *Config) (added, replaced int) {
+	idx := map[string]int{}
+	for i, t := range c.Targets {
+		idx[t.ID] = i
+	}
+	for _, t := range src.Targets {
+		if i, ok := idx[t.ID]; ok {
+			c.Targets[i] = t
+			replaced++
+			continue
+		}
+		idx[t.ID] = len(c.Targets)
+		c.Targets = append(c.Targets, t)
+		added++
+	}
+	c.Normalize()
+	return added, replaced
 }
 
 // Updates controla las actualizaciones automáticas desde GitHub Releases.

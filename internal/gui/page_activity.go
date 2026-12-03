@@ -9,13 +9,14 @@ import (
 	"gioui.org/widget/material"
 
 	"appguard/internal/events"
+	"appguard/internal/history"
 )
 
 // activityView muestra los eventos del servicio, el registro y los bloqueos.
 type activityView struct {
 	a       *App
 	tab     int
-	tabs    [3]widget.Clickable
+	tabs    [5]widget.Clickable
 	list    widget.List
 	evs     []events.Event
 	logs    []string
@@ -25,6 +26,11 @@ type activityView struct {
 	last    time.Time
 	refresh widget.Clickable
 	filter  widget.Editor
+
+	reports     []history.Report
+	backups     []history.Backup
+	restoreBtns map[string]*widget.Clickable
+	restoring   string // carpeta de la copia que se está restaurando
 }
 
 func newActivity(a *App) *activityView {
@@ -48,9 +54,12 @@ func (v *activityView) load() {
 		evs, _ := a.b.RecentEvents(300)
 		logs, lerr := a.b.LogTail(600)
 		bl, _ := a.b.BlockedTail(300)
+		reps, _ := a.b.Reports(200)
+		bks, _ := a.b.Backups()
 		return func() {
 			v.loading, v.last = false, time.Now()
 			v.evs, v.logs, v.blocked = evs, logs, bl
+			v.reports, v.backups = reps, bks
 			v.err = ""
 			if lerr != nil && len(logs) == 0 {
 				v.err = "Aún no hay registro: " + lerr.Error()
@@ -87,6 +96,8 @@ func (v *activityView) Layout(gtx C) D {
 								{&v.tabs[0], icZap, "Eventos"},
 								{&v.tabs[1], icFile, "Registro detallado"},
 								{&v.tabs[2], icBan, "Aperturas bloqueadas"},
+								{&v.tabs[3], icList, "Informes"},
+								{&v.tabs[4], icUndo, "Copias del registro"},
 							})
 						}),
 						layout.Rigid(spacer(12, 0)),
@@ -102,6 +113,10 @@ func (v *activityView) Layout(gtx C) D {
 					return v.textList(gtx, v.logs, "El registro está vacío.")
 				case 2:
 					return v.textList(gtx, v.blocked, "Todavía no se ha impedido abrir ningún ejecutable.")
+				case 3:
+					return v.reportList(gtx)
+				case 4:
+					return v.backupList(gtx)
 				}
 				return v.eventList(gtx)
 			}),

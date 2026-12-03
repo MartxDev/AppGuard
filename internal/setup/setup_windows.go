@@ -24,6 +24,7 @@ import (
 	"appguard/internal/config"
 	"appguard/internal/proc"
 	"appguard/internal/service"
+	"appguard/internal/update"
 	"appguard/internal/winutil"
 	"appguard/internal/wpath"
 )
@@ -117,10 +118,21 @@ func Install(opts Options, out io.Writer) error {
 		say(out, "Cerrados %d agentes de la bandeja para actualizar.", n)
 	}
 	// 2. Copiar el ejecutable (el servicio lo detiene service.Install si hace falta).
+	// Si ya había una versión instalada, se guarda una copia para volver a
+	// ella si la nueva no consigue arrancar el servicio.
+	backup := ""
 	if !wpath.Equal(self, dst) {
 		if service.IsInstalled() {
 			say(out, "Deteniendo el servicio para actualizarlo…")
 			_ = service.Stop()
+		}
+		if _, err := os.Stat(dst); err == nil {
+			b := PreviousExe()
+			if err := winutil.ReplaceFile(dst, b); err != nil {
+				say(out, "Aviso: no se guardó una copia de la versión anterior: %v", err)
+			} else {
+				backup = b
+			}
 		}
 		say(out, "Copiando AppGuard a %s", config.InstallDir())
 		if err := winutil.ReplaceFile(self, dst); err != nil {
@@ -129,8 +141,16 @@ func Install(opts Options, out io.Writer) error {
 	}
 	// 3. Servicio (desde el exe instalado, para que la ruta sea la definitiva).
 	say(out, "Registrando el servicio de vigilancia…")
-	if err := service.InstallExe(dst, out); err != nil {
-		return fmt.Errorf("servicio: %w", err)
+	err = service.InstallExe(dst, out)
+	if err == nil && backup != "" {
+		say(out, "Comprobando que el servicio funciona…")
+		err = serviceHealthy(healthWait, healthStable)
+	}
+	if err != nil {
+		if backup == "" {
+			return fmt.Errorf("servicio: %w", err)
+		}
+		return rollback(backup, dst, opts.Version, err, out)
 	}
 	// 4. Accesos directos.
 	if err := createShortcut(startMenuShortcut(), dst); err != nil {
@@ -165,6 +185,55 @@ func Install(opts Options, out io.Writer) error {
 	}
 	say(out, "AppGuard %s instalado.", opts.Version)
 	return nil
+}
+
+// PreviousExe es la copia de la versión anterior que se guarda al actualizar.
+func PreviousExe() string { return wpath.Join(config.UpdatesDir(), "previous", "appguard.exe") }
+
+// Tiempo para que el servicio arranque y tiempo que tiene que seguir en
+// marcha (sin caerse y reiniciarse) para dar la actualización por buena.
+var (
+	healthWait   = 30 * time.Second
+	healthStable = 10 * time.Second
+)
+
+// serviceHealthy espera a que el servicio esté en ejecución y comprueba que
+// sigue así durante stable.
+func serviceHealthy(wait, stable time.Duration) error {
+	deadline := time.Now().Add(wait)
+	for !service.IsRunning() {
+		if time.Now().After(deadline) {
+			return fmt.Errorf("el servicio no arranca (estado: %s)", service.Status())
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	until := time.Now().Add(stable)
+	for time.Now().Before(until) {
+		time.Sleep(500 * time.Millisecond)
+		if st := service.Status(); st != "en ejecución" {
+			return fmt.Errorf("el servicio se ha detenido nada más arrancar (estado: %s)", st)
+		}
+	}
+	return nil
+}
+
+// rollback vuelve a la versión anterior cuando la nueva no funciona y anota
+// la versión como fallida para que no se reintente sola.
+func rollback(backup, dst, version string, cause error, out io.Writer) error {
+	say(out, "La versión %s no funciona: %v", version, cause)
+	say(out, "Volviendo a la versión anterior…")
+	_ = service.Stop()
+	if err := winutil.ReplaceFile(backup, dst); err != nil {
+		return fmt.Errorf("%v; y no se pudo restaurar la versión anterior: %w", cause, err)
+	}
+	if err := service.InstallExe(dst, out); err != nil {
+		return fmt.Errorf("%v; se restauró la versión anterior pero su servicio no arranca: %w", cause, err)
+	}
+	path := config.UpdateStatusPath()
+	st := update.LoadStatus(path)
+	st.Pending, st.Failed = "", strings.TrimPrefix(version, "v")
+	_ = update.SaveStatus(path, st)
+	return fmt.Errorf("la versión %s no arrancaba el servicio y se ha vuelto a la anterior: %v", version, cause)
 }
 
 // CleanupOldCopies borra restos de actualizaciones anteriores (.old-*).

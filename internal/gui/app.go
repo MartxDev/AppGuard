@@ -143,6 +143,7 @@ type App struct {
 	backBtn                  widget.Clickable
 	sideBtn                  widget.Clickable
 	closing                  bool
+	hwnd                     uintptr // ventana nativa (para los diálogos de archivo)
 }
 
 // Run abre la ventana y bloquea hasta que se cierra.
@@ -233,6 +234,7 @@ func (a *App) loop() (err error) {
 			return e.Err
 		default:
 			if h, ok := viewHandle(e); ok && h != 0 {
+				a.hwnd = h
 				styleWindow(h)
 				if a.opts.OnWindow != nil {
 					a.opts.OnWindow(h)

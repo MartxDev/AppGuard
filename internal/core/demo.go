@@ -12,6 +12,7 @@ import (
 	"appguard/internal/config"
 	"appguard/internal/discover"
 	"appguard/internal/events"
+	"appguard/internal/history"
 	"appguard/internal/inventory"
 	"appguard/internal/logx"
 	"appguard/internal/rules"
@@ -98,6 +99,16 @@ func (d *demoBackend) seed() {
 			PendingReboot: []string{`C:\ProgramData\ShadyToolbar\st.dll`}},
 	}}
 	_ = config.SaveState(filepath.Join(d.dir, "state.json"), st)
+	// Una copia del registro y un informe de ejemplo.
+	t0 := d.start.Add(-26 * time.Hour)
+	bdir := filepath.Join(d.dir, "backups", t0.Format("20060102-150405")+"_shady-toolbar")
+	_ = os.MkdirAll(bdir, 0o755)
+	_ = os.WriteFile(filepath.Join(bdir, "HKCU_Software_ShadySoftware.reg"),
+		[]byte("Windows Registry Editor Version 5.00\r\n\r\n[HKEY_CURRENT_USER\\Software\\ShadySoftware]\r\n"), 0o644)
+	_, _ = history.SaveReport(filepath.Join(d.dir, "reports"), history.Report{Time: t0, TargetID: "shady-toolbar", Name: "Shady Toolbar",
+		Action: string(config.ActionRemove), Killed: []string{"ShadyUpdate.exe", "ShadyUpdate.exe", "ShadyUpdate.exe"},
+		Removed: []string{`C:\ProgramData\ShadyToolbar`, `C:\Users\demo\AppData\Local\ShadyToolbar`, `HKCU\Software\ShadySoftware`},
+		Pending: []string{`C:\ProgramData\ShadyToolbar\st.dll`}, Freed: 187 << 20, BackupDir: bdir}, 0)
 }
 
 func (d *demoBackend) IsDemo() bool { return true }
@@ -418,9 +429,51 @@ func (d *demoBackend) Apply(t config.Target, dry bool, on func(logx.Entry)) Appl
 		say(logx.Info, "terminado: no quedan rastros (%d procesos finalizados)", len(res.Killed))
 		if t.Action.Removes() {
 			d.forget(t)
+			res.Freed = int64(len(res.Removed)) * 93 << 20
 		}
+		_, _ = history.SaveReport(filepath.Join(d.dir, "reports"), history.Report{Time: time.Now(), TargetID: t.ID, Name: t.DisplayName,
+			Action: string(t.Action), Killed: res.Killed, Removed: res.Removed, Freed: res.Freed}, 50)
 	}
 	return res
+}
+
+func (d *demoBackend) Reports(n int) ([]history.Report, error) {
+	return history.LoadReports(filepath.Join(d.dir, "reports"), n)
+}
+
+func (d *demoBackend) Backups() ([]history.Backup, error) {
+	reps, _ := d.Reports(0)
+	cfg, _ := d.LoadConfig()
+	return history.ListBackups(filepath.Join(d.dir, "backups"), BackupNames(reps, cfg))
+}
+
+func (d *demoBackend) RestoreBackup(b history.Backup) []string {
+	for _, f := range b.Files {
+		d.logf("[DEMO] restaurada la clave %s", history.KeyName(f))
+	}
+	time.Sleep(300 * time.Millisecond)
+	return nil
+}
+
+func (d *demoBackend) ExportConfig(path string) error {
+	cfg, err := d.LoadConfig()
+	if err != nil {
+		return err
+	}
+	return config.Save(path, cfg)
+}
+
+func (d *demoBackend) ImportConfig(path string) (int, int, []string, error) {
+	src, skipped, err := ReadImport(path, d.Validate)
+	if err != nil {
+		return 0, 0, nil, err
+	}
+	cfg, err := d.LoadConfig()
+	if err != nil {
+		return 0, 0, skipped, err
+	}
+	added, replaced := cfg.MergeTargets(src)
+	return added, replaced, skipped, d.SaveConfig(cfg)
 }
 
 func (d *demoBackend) Unblock(t config.Target, on func(logx.Entry)) []string {

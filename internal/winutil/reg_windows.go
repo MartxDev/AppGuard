@@ -411,3 +411,10 @@ func Values(full string) map[string]string {
 	}
 	return out
 }
+
+// ImportReg restaura un archivo .reg (por ejemplo, una copia de seguridad
+// hecha con ExportKey).
+func ImportReg(file string) error {
+	_, err := Run(60*time.Second, System32("reg.exe"), "import", file, "/reg:64")
+	return err
+}

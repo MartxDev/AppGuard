@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -28,8 +29,12 @@ type settingsView struct {
 
 	uninstallApp widget.Clickable
 	testNotify   widget.Clickable
-	testing      bool
-	upd          updCard
+
+	restorePoint         widget.Bool
+	exportBtn, importBtn widget.Clickable
+	exporting            bool
+	testing              bool
+	upd                  updCard
 }
 
 func newSettings(a *App) *settingsView {
@@ -55,6 +60,7 @@ func (v *settingsView) load() {
 			n := cfg.Notify()
 			v.nEnabled.Value, v.nKills.Value, v.nBlocked.Value, v.nRemovals.Value = n.Enabled, n.Kills, n.BlockedLaunch, n.Removals
 			v.tray.Value = a.setup.TrayAtLogon
+			v.restorePoint.Value = cfg.WantsRestorePoint()
 		}
 	})
 }
@@ -174,6 +180,15 @@ func (v *settingsView) handle(gtx C) {
 	if v.uninstallApp.Clicked(gtx) {
 		a.askSelfUninstall()
 	}
+	if v.restorePoint.Update(gtx) {
+		v.saveRestorePoint(v.restorePoint.Value)
+	}
+	if !v.exporting && v.exportBtn.Clicked(gtx) {
+		v.exportConfig()
+	}
+	if !v.exporting && v.importBtn.Clicked(gtx) {
+		v.importConfig()
+	}
 	v.handleUpdates(gtx)
 }
 
@@ -191,6 +206,9 @@ func (v *settingsView) Layout(gtx C) D {
 		gap(24),
 		a.sectionTitle("Servicio de vigilancia"),
 		v.serviceCard,
+		gap(24),
+		a.sectionTitle("Seguridad y copias"),
+		v.safetyCard,
 		gap(24),
 		a.sectionTitle("Funcionamiento"),
 		v.tuningCard,
@@ -336,6 +354,110 @@ func (v *settingsView) serviceCard(gtx C) D {
 	})
 }
 
+func (v *settingsView) saveRestorePoint(on bool) {
+	a := v.a
+	a.async(func() func() {
+		cfg, err := a.b.LoadConfig()
+		if err == nil {
+			cfg.RestorePoint = &on
+			err = a.b.SaveConfig(cfg)
+		}
+		return func() {
+			if err != nil {
+				a.toast(toastError, "No se pudo guardar el ajuste", err.Error())
+				v.restorePoint.Value = !on
+			}
+		}
+	})
+}
+
+// exportConfig guarda las apps vigiladas y los ajustes en un archivo .json.
+func (v *settingsView) exportConfig() {
+	a := v.a
+	v.exporting = true
+	a.async(func() func() {
+		path, err := fileDialog(a.hwnd, true, "Exportar la configuración de AppGuard", "appguard-config.json")
+		if err == nil {
+			err = a.b.ExportConfig(path)
+		}
+		return func() {
+			v.exporting = false
+			switch {
+			case errors.Is(err, errCancelled):
+			case err != nil:
+				a.toast(toastError, "No se pudo exportar", err.Error())
+			default:
+				a.toast(toastSuccess, "Configuración exportada", path)
+			}
+		}
+	})
+}
+
+// importConfig añade las apps vigiladas de un archivo exportado.
+func (v *settingsView) importConfig() {
+	a := v.a
+	v.exporting = true
+	a.async(func() func() {
+		path, err := fileDialog(a.hwnd, false, "Importar apps vigiladas", "")
+		var added, replaced int
+		var skipped []string
+		if err == nil {
+			added, replaced, skipped, err = a.b.ImportConfig(path)
+		}
+		return func() {
+			v.exporting = false
+			switch {
+			case errors.Is(err, errCancelled):
+				return
+			case err != nil:
+				a.toast(toastError, "No se pudo importar", err.Error())
+				return
+			}
+			msg := fmt.Sprintf("%d nuevas, %d actualizadas.", added, replaced)
+			if len(skipped) > 0 {
+				msg += fmt.Sprintf(" %d descartadas por no ser seguras: %s", len(skipped), strings.Join(skipped, "; "))
+				a.toast(toastWarn, "Importación con avisos", msg)
+			} else {
+				a.toast(toastSuccess, "Apps vigiladas importadas", msg+" Pulsa Aplicar en cada una para desinstalarlas ya; el servicio ya las vigila.")
+			}
+			a.refreshGlobal()
+			v.load()
+		}
+	})
+}
+
+func (v *settingsView) safetyCard(gtx C) D {
+	a := v.a
+	busy := v.exporting
+	return panel(gtx, colSurface, colBorderSoft, 8, 16, rowsWithLines(
+		func(gtx C) D {
+			return a.settingRow(gtx, "Punto de restauración antes de desinstalar",
+				"Antes de desinstalar a fondo desde AppGuard, crea un punto de restauración de Windows (si la Protección del sistema está activada; Windows permite uno cada 24 horas).",
+				func(gtx C) D { return a.toggle(gtx, &v.restorePoint, !v.loaded) })
+		},
+		func(gtx C) D {
+			return a.settingRow(gtx, "Copias del registro",
+				"Todo lo que se borra del registro se guarda antes en una copia .reg. Puedes restaurarlas en Actividad → Copias del registro.",
+				func(gtx C) D { return D{} })
+		},
+		func(gtx C) D {
+			return a.settingRow(gtx, "Llevar la configuración a otro equipo",
+				"Exporta las apps vigiladas y los ajustes a un archivo .json, o importa las de otro equipo (se revisan con las mismas salvaguardas).",
+				func(gtx C) D {
+					return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+						layout.Rigid(func(gtx C) D {
+							return a.button(gtx, &v.exportBtn, "Exportar…", btnOpts{icon: icUpload, small: true, disabled: busy})
+						}),
+						layout.Rigid(spacer(8, 0)),
+						layout.Rigid(func(gtx C) D {
+							return a.button(gtx, &v.importBtn, "Importar…", btnOpts{icon: icDownload, small: true, disabled: busy})
+						}),
+					)
+				})
+		},
+	))
+}
+
 func (v *settingsView) tuningCard(gtx C) D {
 	a := v.a
 	c := v.cfg
@@ -354,8 +476,9 @@ func (v *settingsView) tuningCard(gtx C) D {
 	}
 	secs := func(ms int) string { return strings.Replace(fmt.Sprintf("%.1f s", float64(ms)/1000), ".", ",", 1) }
 	return panel(gtx, colSurface, colBorderSoft, 8, 16, rowsWithLines(
-		kv("Revisión de procesos nuevos", "cada "+secs(c.PollIntervalMs)),
-		kv("Modo agresivo tras una detección", fmt.Sprintf("cada %d ms durante %d s", c.AggressiveIntervalMs, c.AggressiveSeconds)),
+		kv("Procesos nuevos", "al instante (avisos del kernel, ETW)"),
+		kv("Respaldo del sondeo", "cada 30 s"),
+		kv("Si ETW no está disponible", "cada "+secs(c.PollIntervalMs)+fmt.Sprintf("; %d ms tras detectar", c.AggressiveIntervalMs)),
 		kv("Comprobación completa", fmt.Sprintf("cada %d min", c.FullCheckMinutes)),
 		kv("Registro, programas, servicios, tareas, carpetas", "por eventos (0 % CPU)"),
 	))

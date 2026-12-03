@@ -16,3 +16,9 @@ func styleWindow(uintptr) {}
 func FocusExisting() bool { return false }
 
 func openURL(url string) error { return errors.New("no disponible en este sistema: " + url) }
+
+var errCancelled = errors.New("cancelado")
+
+func fileDialog(uintptr, bool, string, string) (string, error) {
+	return "", errors.New("los diálogos de archivo solo están disponibles en Windows")
+}

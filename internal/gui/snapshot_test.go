@@ -197,13 +197,33 @@ func TestRenderScreens(t *testing.T) {
 	if len(src.rule.preview) == 0 {
 		t.Fatal("la vista previa del patrón no encontró los procesos de la demo")
 	}
+	src.tab = 3
+	r.shot("08b-catalogo", 600*time.Millisecond)
+	if src.cat.loading || len(src.cat.visible()) == 0 {
+		t.Fatal("el catálogo no se cargó")
+	}
 
 	r.a.goPage("activity")
 	r.shot("09-actividad", 500*time.Millisecond)
+	if av, ok := r.a.section().top().(*activityView); ok {
+		av.tab = 3
+		r.shot("09b-informes", 200*time.Millisecond)
+		if len(av.reports) == 0 {
+			t.Fatal("la demo debía tener informes (al menos el de la desinstalación de antes)")
+		}
+		av.tab = 4
+		r.shot("09c-copias-registro", 200*time.Millisecond)
+		if len(av.backups) == 0 {
+			t.Fatal("la demo debía tener una copia del registro")
+		}
+		av.tab = 0
+	}
 	r.a.goPage("settings")
 	r.shot("10-ajustes", 500*time.Millisecond)
 	if sv, ok := r.a.section().top().(*settingsView); ok {
 		sv.list.Position.First, sv.list.Position.Offset = 7, 0
+		r.shot("10-ajustes-seguridad", 300*time.Millisecond)
+		sv.list.Position.First, sv.list.Position.Offset = 10, 0
 		r.shot("10a-ajustes-actualizaciones", 300*time.Millisecond)
 		sv.list.Position.First = 0
 	}

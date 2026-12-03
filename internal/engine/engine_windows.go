@@ -6,8 +6,11 @@
 //     servicios, tareas y Appx; coste 0 % de CPU en reposo;
 //   - carpetas por eventos (ReadDirectoryChangesW) sobre las carpetas padre de
 //     las instalaciones;
-//   - procesos: snapshot Toolhelp32 cada pollInterval (1,5 s por defecto) que
-//     solo analiza los PID nuevos, con "modo agresivo" (200 ms) tras una
+//   - procesos: el kernel avisa de cada proceso nuevo por ETW
+//     (Microsoft-Windows-Kernel-Process) y se revisa al instante con un
+//     snapshot Toolhelp32 que solo analiza los PID nuevos; un sondeo cada 30 s
+//     queda como red de seguridad. Si ETW no está disponible, se sondea cada
+//     pollInterval (1,5 s por defecto), con "modo agresivo" (200 ms) tras una
 //     detección para atrapar reaperturas;
 //   - comprobación completa periódica como red de seguridad.
 package engine
@@ -26,6 +29,7 @@ import (
 	"appguard/internal/config"
 	"appguard/internal/discover"
 	"appguard/internal/enforce"
+	"appguard/internal/etw"
 	"appguard/internal/events"
 	"appguard/internal/logx"
 	"appguard/internal/proc"
@@ -37,6 +41,11 @@ import (
 const (
 	minEnforceGap  = 20 * time.Second
 	officialBackof = 10 * time.Minute
+
+	// etwSafetyNet: con ETW activo, sondeo de respaldo por si se perdiera
+	// algún aviso; etwRetry: cada cuánto se reintenta ETW si se cae.
+	etwSafetyNet = 30 * time.Second
+	etwRetry     = 5 * time.Minute
 )
 
 type compiled struct {
@@ -233,17 +242,57 @@ func (e *Engine) interval(base, aggressive int) time.Duration {
 // ---------------------------------------------------------------------------
 // Procesos
 
+// procLoop revisa los procesos nuevos: al instante cuando ETW avisa de uno
+// y, además, cada cierto tiempo como respaldo (o como único método si ETW no
+// está disponible).
 func (e *Engine) procLoop(ctx context.Context) {
+	wake := make(chan struct{}, 1)
+	var w *etw.Watcher
+	var retryAt time.Time
+	startETW := func() {
+		var err error
+		w, err = etw.Start(func(etw.ProcessStart) {
+			select {
+			case wake <- struct{}{}: // los avisos seguidos se agrupan en una revisión
+			default:
+			}
+		})
+		if err != nil {
+			w, retryAt = nil, time.Now().Add(etwRetry)
+			e.log.Warnf("sin avisos del kernel (ETW) para los procesos nuevos: %v; se revisarán por sondeo", err)
+			return
+		}
+		retryAt = time.Time{}
+		e.log.Infof("procesos nuevos: avisos del kernel (ETW) activos")
+	}
+	startETW()
+	defer func() {
+		if w != nil {
+			_ = w.Close()
+		}
+	}()
 	for {
 		e.mu.RLock()
 		cfg := e.cfg
 		e.mu.RUnlock()
 		e.scanOnce()
 		d := e.interval(cfg.PollIntervalMs, cfg.AggressiveIntervalMs)
+		var stopped <-chan struct{}
+		if w != nil {
+			d, stopped = etwSafetyNet, w.Done()
+		}
 		select {
 		case <-ctx.Done():
 			return
+		case <-wake:
+		case <-stopped:
+			err := w.Close()
+			w, retryAt = nil, time.Now().Add(etwRetry)
+			e.log.Warnf("los avisos del kernel (ETW) se han detenido (%v); se revisará por sondeo y se reintentará", err)
 		case <-time.After(d):
+		}
+		if w == nil && !retryAt.IsZero() && time.Now().After(retryAt) {
+			startETW()
 		}
 	}
 }

@@ -4,8 +4,12 @@
 package core
 
 import (
+	"fmt"
+	"os"
+
 	"appguard/internal/config"
 	"appguard/internal/events"
+	"appguard/internal/history"
 	"appguard/internal/inventory"
 	"appguard/internal/logx"
 )
@@ -19,6 +23,8 @@ type Proposal struct {
 // ApplyResult resume una aplicación.
 type ApplyResult struct {
 	Killed, Removed, Pending, Errors, Remaining []string
+	// Freed son los bytes liberados en las carpetas de la app (0 = sin medir).
+	Freed int64
 }
 
 // Clean indica que no quedan rastros ni errores.
@@ -58,4 +64,58 @@ type Backend interface {
 	// RecentEvents devuelve lo último que ha hecho el servicio (y los
 	// intentos de abrir apps bloqueadas), del más antiguo al más reciente.
 	RecentEvents(n int) ([]events.Event, error)
+
+	// Reports devuelve los n informes más recientes de lo aplicado desde la
+	// interfaz (qué se borró y cuánto espacio se liberó).
+	Reports(n int) ([]history.Report, error)
+	// Backups lista las copias .reg de las claves borradas, y RestoreBackup
+	// las vuelve a importar (devuelve los errores de cada archivo).
+	Backups() ([]history.Backup, error)
+	RestoreBackup(b history.Backup) []string
+	// ExportConfig guarda las apps vigiladas y los ajustes en path;
+	// ImportConfig añade las apps de path (las del mismo id se sustituyen) y
+	// devuelve las que no se pudieron importar por no ser seguras.
+	ExportConfig(path string) error
+	ImportConfig(path string) (added, replaced int, skipped []string, err error)
+}
+
+// BackupNames da el nombre de cada app por su id para las copias del
+// registro, a partir de los informes y de la configuración.
+func BackupNames(reports []history.Report, cfg *config.Config) func(string) string {
+	m := map[string]string{}
+	if cfg != nil {
+		for _, t := range cfg.Targets {
+			m[t.ID] = t.DisplayName
+		}
+	}
+	for _, r := range reports {
+		if _, ok := m[r.TargetID]; !ok && r.Name != "" {
+			m[r.TargetID] = r.Name
+		}
+	}
+	return func(id string) string { return m[id] }
+}
+
+// ReadImport lee y valida un config.json exportado: devuelve solo las apps
+// que superan las salvaguardas y el nombre de las demás.
+func ReadImport(path string, validate func(*config.Target) ([]error, []string)) (*config.Config, []string, error) {
+	if _, err := os.Stat(path); err != nil {
+		return nil, nil, err
+	}
+	src, err := config.Load(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	var ok []config.Target
+	var skipped []string
+	for _, t := range src.Targets {
+		t := t
+		if errs, _ := validate(&t); len(errs) > 0 {
+			skipped = append(skipped, fmt.Sprintf("%s: %v", t.DisplayName, errs[0]))
+			continue
+		}
+		ok = append(ok, t)
+	}
+	src.Targets = ok
+	return src, skipped, nil
 }

@@ -52,6 +52,9 @@ func EventsPath() string { return wpath.Join(LogDir(), "events.jsonl") }
 // BackupDir es la carpeta de copias de seguridad del registro.
 func BackupDir() string { return wpath.Join(DataDir(), "backups") }
 
+// ReportsDir guarda un informe de cada aplicación hecha desde la interfaz.
+func ReportsDir() string { return wpath.Join(DataDir(), "reports") }
+
 // UpdatesDir guarda las descargas de las actualizaciones.
 func UpdatesDir() string { return wpath.Join(DataDir(), "updates") }
 

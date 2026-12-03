@@ -12,6 +12,7 @@ import (
 
 	"appguard/internal/config"
 	"appguard/internal/core"
+	"appguard/internal/inventory"
 	"appguard/internal/logx"
 )
 
@@ -145,7 +146,11 @@ func (v *runView) notify() {
 	case len(r.Remaining) > 0:
 		a.toast(toastWarn, v.t.DisplayName+": quedan restos", strings.Join(r.Remaining, "; "))
 	case v.mode == runUninstall:
-		a.toast(toastSuccess, v.t.DisplayName+" se ha desinstalado", "No quedan rastros en el equipo.")
+		msg := "No quedan rastros en el equipo."
+		if r.Freed > 0 {
+			msg = "No quedan rastros. Se han liberado " + inventory.HumanSize(r.Freed) + "."
+		}
+		a.toast(toastSuccess, v.t.DisplayName+" se ha desinstalado", msg)
 	case v.mode == runUnblock:
 		a.toast(toastSuccess, v.t.DisplayName+" desbloqueada", "")
 	default:
@@ -322,9 +327,13 @@ func (v *runView) result(gtx C) D {
 		}
 	default:
 		sum := fmt.Sprintf("%s finalizados · %s borrados", plural(len(r.Killed), "proceso", "procesos"), plural(len(r.Removed), "elemento", "elementos"))
+		if r.Freed > 0 {
+			sum += " · " + inventory.HumanSize(r.Freed) + " liberados"
+		}
 		if len(r.Pending) > 0 {
 			sum += fmt.Sprintf(" · %d pendientes de reinicio", len(r.Pending))
 		}
+		sum += "\nEl informe queda en Actividad → Informes."
 		switch {
 		case len(r.Remaining) > 0:
 			callout = func(gtx C) D {

@@ -33,11 +33,12 @@ type sourceView struct {
 	a    *App
 	mode flowMode
 	tab  int
-	tabs [3]widget.Clickable
+	tabs [4]widget.Clickable
 
 	progs *programPicker
 	procs *processPicker
 	rule  *ruleForm
+	cat   *catalogPicker
 }
 
 func newSource(a *App, mode flowMode) *sourceView {
@@ -46,6 +47,7 @@ func newSource(a *App, mode flowMode) *sourceView {
 	if mode == modeBlock {
 		v.procs = newProcessPicker(a)
 		v.rule = newRuleForm(a)
+		v.cat = newCatalogPicker(a)
 	}
 	return v
 }
@@ -89,6 +91,7 @@ func (v *sourceView) Layout(gtx C) D {
 						{&v.tabs[0], icPackage, "Programas instalados"},
 						{&v.tabs[1], icCPU, "Procesos en ejecución"},
 						{&v.tabs[2], icCode, "Por patrón"},
+						{&v.tabs[3], icBook, "Catálogo"},
 					})
 				})
 			}),
@@ -98,6 +101,8 @@ func (v *sourceView) Layout(gtx C) D {
 					return v.procs.Layout(gtx)
 				case v.mode == modeBlock && v.tab == 2:
 					return v.rule.Layout(gtx)
+				case v.mode == modeBlock && v.tab == 3:
+					return v.cat.Layout(gtx)
 				}
 				return v.progs.Layout(gtx)
 			}),

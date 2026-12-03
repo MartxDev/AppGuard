@@ -124,3 +124,21 @@ func TestUpdateStateConcurrent(t *testing.T) {
 		t.Fatal("LastActivity debe tener en cuenta las aperturas bloqueadas")
 	}
 }
+
+func TestMergeTargets(t *testing.T) {
+	c := Default()
+	c.Targets = []Target{{ID: "a", DisplayName: "A"}, {ID: "b", DisplayName: "B"}}
+	off := false
+	c.RestorePoint = &off
+	src := &Config{Targets: []Target{{ID: "b", DisplayName: "B2"}, {ID: "c", DisplayName: "C"}}}
+	added, replaced := c.MergeTargets(src)
+	if added != 1 || replaced != 1 || len(c.Targets) != 3 || c.Targets[1].DisplayName != "B2" {
+		t.Fatalf("added=%d replaced=%d %+v", added, replaced, c.Targets)
+	}
+	if c.WantsRestorePoint() {
+		t.Fatal("se ha perdido el ajuste del punto de restauración")
+	}
+	if !Default().WantsRestorePoint() {
+		t.Fatal("por defecto se crea el punto de restauración")
+	}
+}

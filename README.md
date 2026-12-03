@@ -12,7 +12,7 @@ Sirve también cuando la app **ya no aparece en "Programas instalados"** pero si
 
 Además, puede **desinstalar limpio** cualquier programa, sin dejar rastro y **sin dejarlo vigilado** después: ejecuta su desinstalador y borra todo lo que quede (carpetas, datos de cada usuario, registro, servicios, tareas, accesos directos y reglas del firewall).
 
-Tiene una **interfaz gráfica nativa** renderizada por GPU (Gio, Direct3D 11, estilo Zed), un **instalador**, **avisos de escritorio** configurables y funciona como **servicio de Windows**. La interfaz de terminal sigue disponible con `appguard ui --tui`.
+Tiene una **interfaz gráfica nativa** renderizada por GPU (Gio, Direct3D 11, estilo Zed), un **instalador**, **avisos de escritorio** configurables y funciona como **servicio de Windows**.
 
 ---
 
@@ -109,6 +109,17 @@ En **Ajustes → Avisos** hay un interruptor general y uno para cada tipo de avi
 
 Puedes probar la interfaz sin tocar nada con `appguard ui --demo`.
 
+### Catálogo de apps intrusivas
+
+*Bloquear una app → Catálogo* lista apps intrusivas conocidas (falsos optimizadores, adware, navegadores que se instalan de rebote…) y marca las que están en el equipo. Al elegir una se analiza igual que las demás, con sus reglas de procesos ya puestas, y se revisa antes de actuar. Si no está instalada, queda vigilada por si aparece.
+
+### Informes, copias del registro y punto de restauración
+
+- **Actividad → Informes**: cada aplicación o desinstalación hecha desde AppGuard deja un informe con los procesos finalizados, lo borrado, lo pendiente de reinicio y **el espacio liberado**.
+- **Actividad → Copias del registro**: las copias `.reg` de todo lo borrado del registro, agrupadas por app y fecha, con un botón **Restaurar**.
+- **Punto de restauración**: antes de desinstalar a fondo, AppGuard crea un punto de restauración de Windows (si la Protección del sistema está activada; Windows permite uno cada 24 horas). Se desactiva en *Ajustes → Seguridad y copias*.
+- **Exportar / importar**: en *Ajustes → Seguridad y copias* se exportan las apps vigiladas y los ajustes a un `.json` para llevarlos a otro equipo. Al importar, cada app pasa por las mismas salvaguardas y las que no son seguras se descartan.
+
 ### Actualizaciones
 
 AppGuard se actualiza solo desde las versiones publicadas en **GitHub Releases** (`github.com/MartxDev/AppGuard`):
@@ -119,7 +130,7 @@ AppGuard se actualiza solo desde las versiones publicadas en **GitHub Releases**
    - si la compilación lleva clave pública, `checksums.txt` tiene que estar **firmado** (ed25519) con su par;
    - tiene que ser un ejecutable de Windows y, al ejecutarlo, decir que es esa versión.
 3. Lo instala con `appguard setup --quiet --update`: se conservan la configuración, los bloqueos, los accesos directos y la bandeja. Al arrancar la versión nueva, la bandeja avisa de que se ha actualizado.
-4. Si algo falla, se mantiene la versión actual y esa versión no se reintenta sola (sí a mano).
+4. Si algo falla, se mantiene la versión actual y esa versión no se reintenta sola (sí a mano). Si la versión nueva se instala pero **su servicio no arranca** o se cae nada más arrancar, el instalador **vuelve solo a la versión anterior** (guardada en `updates\previous\`).
 
 En **Ajustes → Actualizaciones** se puede buscar e instalar a mano (con el progreso de la descarga y el registro del instalador), ver las novedades en GitHub y elegir si se **instalan solas** o **solo avisan**, y si se incluyen las **versiones preliminares** (las marcadas como *pre-release*). Las compilaciones de desarrollo (`git describe` con cambios o commits posteriores a la etiqueta) avisan, pero no se reemplazan solas.
 
@@ -132,7 +143,7 @@ git tag v0.2.0
 git push origin v0.2.0
 ```
 
-El flujo `.github/workflows/release.yml` compila en Windows, pasa los tests, genera `checksums.txt` y crea la versión con los ejecutables. Una etiqueta con guion (`v0.3.0-rc.1`) se publica como preliminar.
+El flujo `.github/workflows/release.yml` compila en Windows, pasa los tests, genera `checksums.txt` y crea la versión con los ejecutables (la app de prueba `fakeintrusive` no se publica). Una etiqueta con guion (`v0.3.0-rc.1`) se publica como preliminar.
 
 **Firma (recomendada).** Con `go run ./tools/signrelease keygen` se crea un par de claves: la pública va a la **variable** del repositorio `UPDATE_PUBLIC_KEY` (Settings → Secrets and variables → Actions → Variables) y la privada al **secreto** `UPDATE_SIGNING_KEY`. Desde ese momento las versiones se firman y los ejecutables compilados con esa clave solo aceptan versiones firmadas por ella. Guarda la privada también fuera de GitHub: si se pierde, las copias instaladas ya no podrán actualizarse solas.
 
@@ -142,9 +153,8 @@ Para publicar en otro repositorio (por ejemplo, uno público solo con versiones)
 
 ```
 appguard                         Abre la interfaz (pide permisos de administrador).
-appguard ui [--demo] [--tui] [--page home|targets|block|uninstall|activity|settings]
-                                 Igual; --demo usa datos simulados y no cambia nada,
-                                 --tui abre la interfaz de texto.
+appguard ui [--demo] [--page home|targets|block|uninstall|activity|settings]
+                                 Igual; --demo usa datos simulados y no cambia nada.
 appguard setup [--quiet] [--no-desktop] [--no-tray] [--update]
                                  Instala o actualiza AppGuard (sin --quiet, con asistente;
                                  --update conserva los accesos directos y la bandeja).
@@ -161,6 +171,7 @@ appguard list                    Lista las apps vigiladas.
 appguard apply [--dry-run] [id|nombre...]
                                  Aplica ahora a todas o a las indicadas (--dry-run simula).
 appguard unblock <id|nombre>     Quita los bloqueos y deja de vigilar esa app.
+appguard notify-test             Envía un aviso de prueba y dice si Windows lo ha mostrado.
 appguard run --console [-v]      Ejecuta el vigilante en primer plano (depuración).
 ```
 
@@ -172,8 +183,8 @@ appguard run --console [-v]      Ejecuta el vigilante en primer plano (depuraci�
 |---|---|---|
 | "Programas instalados" (HKLM 64/32 bits y cada usuario), Run/RunOnce, IFEO, servicios, tareas, Appx | `RegNotifyChangeKeyValue` asíncrono + `WaitForMultipleObjects` | 0 % CPU |
 | Creación de la carpeta de instalación | `ReadDirectoryChangesW` sobre las carpetas padre | 0 % CPU |
-| Procesos | Snapshot Toolhelp32 cada 1,5 s; solo se leen ruta, empresa y línea de comandos de los **PID nuevos** | milisegundos |
-| Reaperturas | **Modo agresivo**: escaneo cada 200 ms durante 2 min tras cada detección | — |
+| Procesos | **Avisos del kernel por ETW** (`Microsoft-Windows-Kernel-Process`): cada proceso nuevo se revisa al instante (milisegundos, antes de que llegue a hacer nada). Solo se leen ruta, empresa y línea de comandos de los **PID nuevos** | 0 % CPU |
+| Respaldo | Snapshot Toolhelp32 cada 30 s por si se perdiera un aviso. Si ETW no está disponible, cada 1,5 s y en **modo agresivo** (200 ms durante 2 min) tras cada detección | milisegundos |
 | Red de seguridad | Comprobación completa cada 15 min y al iniciar sesión un usuario | — |
 
 Los cambios del registro se agrupan (un instalador toca muchas claves a la vez) y cada objetivo se aplica como mucho una vez cada 20 s. El desinstalador oficial no se repite en menos de 10 min.
@@ -215,7 +226,9 @@ Los cambios del registro se agrupan (un instalador toca muchas claves a la vez) 
 | `%LOCALAPPDATA%\AppGuard\tray.log` | Registro del icono de la bandeja (avisos mostrados). |
 | `C:\ProgramData\AppGuard\update.json` | Estado de las actualizaciones (última comprobación, versión disponible, instalación en curso). |
 | `C:\ProgramData\AppGuard\updates\` | Descarga verificada de la última versión y `install.log` de la última actualización automática. |
-| `C:\ProgramData\AppGuard\backups\` | Copias `.reg` de las claves borradas. Para restaurar una: doble clic o `reg import archivo.reg`. |
+| `C:\ProgramData\AppGuard\backups\` | Copias `.reg` de las claves borradas. Se restauran desde *Actividad → Copias del registro* (o con doble clic / `reg import archivo.reg`). |
+| `C:\ProgramData\AppGuard\reports\` | Informe de cada aplicación hecha desde la interfaz (lo borrado y el espacio liberado). |
+| `C:\ProgramData\AppGuard\updates\previous\` | Copia de la versión anterior, para volver a ella si una actualización no arranca. |
 
 Los eventos importantes también van al **Visor de eventos → Registros de Windows → Aplicación**, con origen `AppGuard`.
 
@@ -274,6 +287,7 @@ internal/config      config.json y state.json
 internal/safety      salvaguardas (rutas, claves, servicios, reglas)        [con tests]
 internal/rules       comodines y comparación de procesos                    [con tests]
 internal/wpath       rutas de Windows independientes de plataforma         [con tests]
+internal/e2e         pruebas de extremo a extremo con fakeintrusive (solo VM/CI)
 internal/uninstall   desinstaladores (MSI/Inno/NSIS/...), Appx, accesos     [con tests]
 internal/discover    descubrimiento de artefactos y plan de ejecución       [con tests]
 internal/inventory   programas instalados, Appx y procesos
@@ -282,10 +296,12 @@ internal/proc        procesos: snapshot, VersionInfo, cmdline, finalizar árbole
 internal/block       IFEO, tombstone y desaprovisionado Appx
 internal/enforce     pipeline completo y desbloqueo
 internal/engine      vigilante en segundo plano (eventos + escaneo)
+internal/etw         avisos de procesos nuevos del kernel (ETW), sin CGO      [con tests]
+internal/catalog     catálogo de apps intrusivas conocidas                  [con tests]
+internal/history     informes de lo aplicado y copias .reg                  [con tests]
 internal/service     servicio de Windows
 internal/core        lo que necesitan las interfaces + backend de demostración
 internal/gui         interfaz gráfica Gio estilo Zed                        [con tests]
-internal/tui         interfaz de texto bubbletea
 internal/app         backend real de las interfaces
 internal/events      eventos del servicio, lectura incremental y agrupado   [con tests]
 internal/tray        icono de la bandeja y avisos de escritorio             [con tests]
@@ -299,6 +315,14 @@ internal/logx        log con rotación y Visor de eventos
 ```
 
 Los tests (`go test ./...`) cubren la lógica pura. Para comprobar que el código de Windows compila: `GOOS=windows go vet ./...`.
+
+`internal/e2e` prueba AppGuard de verdad con `fakeintrusive` (bloquear, reinstalar, desbloquear, desinstalar limpio, desinstalador roto y regla por carpeta). Instala servicios y tareas, así que **solo en una VM**:
+
+```powershell
+$env:APPGUARD_E2E=1; go test -tags e2e -v ./internal/e2e
+```
+
+La CI (`.github/workflows/ci.yml`) ejecuta en cada push y pull request los tests, `go vet` y estas pruebas en el runner de Windows de GitHub.
 
 `internal/gui` incluye un test que dibuja todas las pantallas fuera de pantalla, con el backend de demostración. Para guardar las capturas:
 
