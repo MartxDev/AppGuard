@@ -111,7 +111,7 @@ func TestParseIcon(t *testing.T) {
 	for _, ic := range []iconName{icHome, icShield, icBan, icTrash, icActivity, icSliders, icSearch, icPlus, icCheck, icX,
 		icChevR, icChevL, icChevD, icPlay, icPause, icRefresh, icBell, icBellOff, icPackage, icCPU, icCode, icFolder,
 		icAlert, icInfo, icPower, icTerminal, icExternal, icDownload, icEye, icFile, icUnlock, icEdit, icArrowL,
-		icMonitor, icKey, icLayers, icCommand, icClock, icZap, icList, icLogOut} {
+		icMonitor, icKey, icLayers, icCommand, icClock, icZap, icList, icLogOut, icWinMin, icWinMax, icWinRestore, icWinClose} {
 		for _, c := range parseIcon(ic) {
 			n := need[c.op]
 			if (n == 0 && len(c.args) != 0) || (n > 0 && (len(c.args) == 0 || len(c.args)%n != 0)) {

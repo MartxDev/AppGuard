@@ -119,14 +119,17 @@ type App struct {
 	installing bool // asistente de instalación a pantalla completa
 	wizard     *setupWizard
 
-	toasts  []*toast
-	pal     *palette
-	dialog  *dialog
-	palBtn  widget.Clickable
-	svcBtn  widget.Clickable
-	backBtn widget.Clickable
-	sideBtn widget.Clickable
-	closing bool
+	toasts []*toast
+	pal    *palette
+	dialog *dialog
+	palBtn widget.Clickable
+	// Controles de la ventana (barra de título propia).
+	minBtn, maxBtn, closeBtn widget.Clickable
+	winMode                  app.WindowMode
+	svcBtn                   widget.Clickable
+	backBtn                  widget.Clickable
+	sideBtn                  widget.Clickable
+	closing                  bool
 }
 
 // Run abre la ventana y bloquea hasta que se cierra.
@@ -136,6 +139,7 @@ func Run(opts Options) error {
 	a.w.Option(
 		app.Title(brand.Name),
 		app.Size(unit.Dp(1240), unit.Dp(800)),
+		app.Decorated(false), // la barra superior de AppGuard hace de barra de título
 		app.MinSize(unit.Dp(940), unit.Dp(600)),
 	)
 	go a.ticker()
@@ -216,6 +220,8 @@ func (a *App) loop() (err error) {
 					a.opts.OnWindow(h)
 				}
 			}
+		case app.ConfigEvent:
+			a.winMode = e.Config.Mode
 		case app.FrameEvent:
 			a.drain()
 			gtx := app.NewContext(&ops, e)
@@ -411,9 +417,11 @@ func (a *App) frame(gtx C) {
 	event.Op(gtx.Ops, a)
 	area.Pop()
 	a.handleKeys(gtx)
+	a.handleWindowControls(gtx)
 
 	if a.installing && a.wizard != nil {
 		a.wizard.Layout(gtx)
+		a.windowChrome(gtx)
 	} else {
 		a.handleNav(gtx)
 		layout.Flex{Axis: layout.Vertical}.Layout(gtx,
@@ -515,46 +523,6 @@ func (a *App) handleNav(gtx C) {
 			a.popTo(i + 1)
 		}
 	}
-}
-
-func (a *App) titleBar(gtx C) D {
-	h := gtx.Dp(38)
-	gtx.Constraints.Min.Y, gtx.Constraints.Max.Y = h, h
-	paint.FillShape(gtx.Ops, colChrome, clip.Rect{Max: image.Pt(gtx.Constraints.Max.X, h)}.Op())
-	s := a.section()
-	if len(a.crumbs) < len(s.stack) {
-		a.crumbs = make([]widget.Clickable, len(s.stack)+4)
-	}
-	gtx.Constraints.Min.X = gtx.Constraints.Max.X
-	// Center pone a cero los mínimos: centra en vertical sin estirar a los hijos.
-	return layout.Center.Layout(gtx, func(gtx C) D {
-		return layout.Inset{Left: 12, Right: 10}.Layout(gtx, func(gtx C) D {
-			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-				layout.Rigid(logoW(20)),
-				layout.Rigid(spacer(8, 0)),
-				layout.Rigid(a.bold(brand.Name, sizeBody, colText)),
-				layout.Rigid(spacer(14, 0)),
-				layout.Rigid(func(gtx C) D {
-					if len(s.stack) <= 1 {
-						return D{}
-					}
-					return layout.Inset{Right: 6}.Layout(gtx, func(gtx C) D {
-						return a.button(gtx, &a.backBtn, "", btnOpts{kind: btnGhost, icon: icArrowL, small: true})
-					})
-				}),
-				layout.Flexed(1, func(gtx C) D { return a.breadcrumbs(gtx, s) }),
-				layout.Rigid(func(gtx C) D {
-					if !a.b.IsDemo() {
-						return D{}
-					}
-					return layout.Inset{Right: 10}.Layout(gtx, func(gtx C) D {
-						return a.pill(gtx, "DEMO · no cambia nada", colWarning)
-					})
-				}),
-				layout.Rigid(a.paletteButton),
-			)
-		})
-	})
 }
 
 func (a *App) breadcrumbs(gtx C, s *section) D {

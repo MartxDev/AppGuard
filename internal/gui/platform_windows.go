@@ -25,6 +25,8 @@ const (
 	dwmwaBorderColor          = 34
 	dwmwaCaptionColor         = 35
 	dwmwaTextColor            = 36
+	dwmwaWindowCornerPref     = 33
+	dwmwcpRound               = 2
 	swRestore                 = 9
 )
 
@@ -50,6 +52,7 @@ func styleWindow(hwnd uintptr) {
 	set(dwmwaCaptionColor, colorRef(colChrome.R, colChrome.G, colChrome.B))
 	set(dwmwaTextColor, colorRef(colText.R, colText.G, colText.B))
 	set(dwmwaBorderColor, colorRef(colBorder.R, colBorder.G, colBorder.B))
+	set(dwmwaWindowCornerPref, dwmwcpRound) // esquinas redondeadas (Windows 11)
 }
 
 // FocusExisting trae al frente una ventana de AppGuard ya abierta. Devuelve
