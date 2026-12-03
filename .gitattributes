@@ -1,0 +1,8 @@
+# Finales de línea LF en el repositorio y en la copia de trabajo (Go, scripts
+# de bash y YAML funcionan igual en Windows con LF).
+* text=auto eol=lf
+
+*.ico  binary
+*.png  binary
+*.syso binary
+*.exe  binary

@@ -4,7 +4,8 @@
 #
 # Compila AppGuard para x64 y ARM64, genera checksums.txt (y su firma si el
 # repositorio tiene el secreto UPDATE_SIGNING_KEY) y crea la versión en
-# GitHub Releases. Las copias instaladas la detectan y se actualizan solas.
+# GitHub Releases (sin la app de prueba fakeintrusive, que solo se compila
+# en local y en la CI). Las copias instaladas la detectan y se actualizan solas.
 # Una etiqueta con guion (v0.3.0-rc.1) se publica como preliminar: solo la
 # reciben quienes activen "Incluir versiones preliminares".
 name: Release
@@ -54,7 +55,7 @@ jobs:
       - name: checksums.txt
         working-directory: dist
         run: |
-          sha256sum appguard-amd64.exe appguard-arm64.exe appguard.exe fakeintrusive-amd64.exe fakeintrusive-arm64.exe > checksums.txt
+          sha256sum appguard-amd64.exe appguard-arm64.exe appguard.exe > checksums.txt
           cat checksums.txt
 
       - name: Firmar
@@ -67,7 +68,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          files=(dist/appguard-amd64.exe dist/appguard-arm64.exe dist/appguard.exe dist/fakeintrusive-amd64.exe dist/fakeintrusive-arm64.exe dist/checksums.txt)
+          files=(dist/appguard-amd64.exe dist/appguard-arm64.exe dist/appguard.exe dist/checksums.txt)
           [ -f dist/checksums.txt.sig ] && files+=(dist/checksums.txt.sig)
           pre=()
           case "$VERSION" in *-*) pre=(--prerelease) ;; esac
