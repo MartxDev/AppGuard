@@ -28,7 +28,8 @@ type demoBackend struct {
 	log     []string
 	procs   []demoProc
 	roots   safety.Roots
-	start   time.Time // base fija para que los eventos simulados no "rejuvenezcan"
+	start   time.Time       // base fija para que los eventos simulados no "rejuvenezcan"
+	gone    map[string]bool // programas ya desinstalados (clave o familia en minúsculas)
 }
 
 type demoProc struct {
@@ -124,15 +125,65 @@ func (d *demoBackend) InstalledPrograms() ([]inventory.Program, error) {
 	}
 	ps[4].Entry.WindowsInstaller = true
 	ps[4].Entry.ProductCode = "{12345678-ABCD-EF01-2345-6789ABCDEF01}"
-	return ps, nil
+	// Tamaños como los de Configuración (EstimatedSize); los que no lo
+	// declaran se miden por carpeta con DirSize.
+	ps[0].SizeKB, ps[1].SizeKB, ps[4].SizeKB = 5_800, 612_000, 48_000
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	out := ps[:0]
+	for _, p := range ps {
+		if !d.gone[strings.ToLower(p.Entry.Key)] {
+			out = append(out, p)
+		}
+	}
+	return out, nil
+}
+
+// DirSize simula la medición de una carpeta (tamaño estable por ruta).
+func (d *demoBackend) DirSize(path string) (int64, error) {
+	time.Sleep(400 * time.Millisecond)
+	if path == "" {
+		return 0, fmt.Errorf("sin carpeta de instalación")
+	}
+	var h uint32 = 2166136261
+	for _, c := range strings.ToLower(path) {
+		h = (h ^ uint32(c)) * 16777619
+	}
+	return int64(20+h%1900) << 20, nil
+}
+
+// forget quita de los listados lo que se ha desinstalado.
+func (d *demoBackend) forget(t config.Target) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.gone == nil {
+		d.gone = map[string]bool{}
+	}
+	for _, u := range t.Uninstall {
+		d.gone[strings.ToLower(u.Key)] = true
+	}
+	for _, a := range t.Appx {
+		d.gone["appx:"+strings.ToLower(a.Name)] = true
+	}
 }
 
 func (d *demoBackend) AppxPackages() ([]inventory.Appx, error) {
 	time.Sleep(1500 * time.Millisecond)
-	return []inventory.Appx{
-		{Name: "king.com.CandyCrushSaga", PackageFamilyName: "king.com.CandyCrushSaga_kgqvnymyfvs32", Version: "1.2", Publisher: "CN=King", Provisioned: true},
-		{Name: "Microsoft.BingNews", PackageFamilyName: "Microsoft.BingNews_8wekyb3d8bbwe", Version: "4.55"},
-	}, nil
+	all := []inventory.Appx{
+		{Name: "king.com.CandyCrushSaga", PackageFamilyName: "king.com.CandyCrushSaga_kgqvnymyfvs32", Version: "1.2", Publisher: "CN=King", Provisioned: true,
+			InstallLocation: `C:\Program Files\WindowsApps\king.com.CandyCrushSaga_1.2_x64__kgqvnymyfvs32`},
+		{Name: "Microsoft.BingNews", PackageFamilyName: "Microsoft.BingNews_8wekyb3d8bbwe", Version: "4.55",
+			InstallLocation: `C:\Program Files\WindowsApps\Microsoft.BingNews_4.55_x64__8wekyb3d8bbwe`},
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var out []inventory.Appx
+	for _, a := range all {
+		if !d.gone["appx:"+strings.ToLower(a.Name)] {
+			out = append(out, a)
+		}
+	}
+	return out, nil
 }
 
 func (d *demoBackend) groups(filter func(rules.Static) bool) []inventory.ProcGroup {
@@ -364,6 +415,9 @@ func (d *demoBackend) Apply(t config.Target, dry bool, on func(logx.Entry)) Appl
 		say(logx.Info, "simulación terminada: no se ha cambiado nada")
 	} else {
 		say(logx.Info, "terminado: no quedan rastros (%d procesos finalizados)", len(res.Killed))
+		if t.Action.Removes() {
+			d.forget(t)
+		}
 	}
 	return res
 }

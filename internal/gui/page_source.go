@@ -1,8 +1,10 @@
 package gui
 
 import (
+	"errors"
 	"fmt"
 	"image"
+	"sort"
 	"strings"
 	"time"
 
@@ -136,6 +138,9 @@ func (a *App) segmented(gtx C, sel int, items []segItem) D {
 								},
 								func(gtx C) D {
 									return layout.Inset{Top: 5, Bottom: 5, Left: 12, Right: 12}.Layout(gtx, func(gtx C) D {
+										if it.icon == "" {
+											return a.text(gtx, textStyle{size: sizeBody, color: fg, weight: font.Medium, lines: 1}, it.label)
+										}
 										return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 											layout.Rigid(iconW(it.icon, 14, fg)),
 											layout.Rigid(spacer(7, 0)),
@@ -169,7 +174,20 @@ type progItem struct {
 	prog                   *inventory.Program
 	appx                   *inventory.Appx
 	click                  widget.Clickable
+
+	// Tamaño: el que declara el programa (EstimatedSize, como en
+	// Configuración) o, si no lo declara, lo que ocupa su carpeta.
+	dir    string
+	size   int64 // bytes; 0 = desconocido
+	sizing bool  // midiéndose
+	approx bool  // medición incompleta: es un mínimo
 }
+
+// Filtros de tamaño (umbral en MB; 0 = todos).
+var sizeFilters = []struct {
+	label string
+	mb    int64
+}{{"Todos", 0}, {"> 100 MB", 100}, {"> 500 MB", 500}, {"> 1 GB", 1024}}
 
 type programPicker struct {
 	a       *App
@@ -183,13 +201,43 @@ type programPicker struct {
 	started bool
 	working *progItem
 	refresh widget.Clickable
+
+	bySize   bool
+	sortBtns [2]widget.Clickable
+	minSize  int
+	sizeBtns [4]widget.Clickable
+	sem      chan struct{} // mediciones de carpeta en paralelo (como mucho 3)
 }
 
 func newProgramPicker(a *App, mode flowMode) *programPicker {
-	p := &programPicker{a: a, mode: mode}
+	p := &programPicker{a: a, mode: mode, sem: make(chan struct{}, 3)}
 	p.search.SingleLine = true
 	p.list.Axis = layout.Vertical
 	return p
+}
+
+// measure calcula en segundo plano el tamaño de los elementos que no lo
+// declaran, midiendo su carpeta de instalación.
+func (p *programPicker) measure(items []*progItem) {
+	a := p.a
+	for _, it := range items {
+		if it.size > 0 || it.dir == "" {
+			continue
+		}
+		it := it
+		it.sizing = true
+		a.async(func() func() {
+			p.sem <- struct{}{}
+			n, err := a.b.DirSize(it.dir)
+			<-p.sem
+			return func() {
+				it.sizing = false
+				if n > 0 && (err == nil || errors.Is(err, inventory.ErrSizeLimit)) {
+					it.size, it.approx = n, err != nil
+				}
+			}
+		})
+	}
 }
 
 func isSelf(p inventory.Program) bool {
@@ -215,7 +263,8 @@ func (p *programPicker) load() {
 				if isSelf(pr) {
 					continue // AppGuard no se ofrece a sí mismo
 				}
-				it := &progItem{title: pr.DisplayName, pub: pr.Publisher, ver: pr.Version, scope: pr.Scope, prog: &pr}
+				it := &progItem{title: pr.DisplayName, pub: pr.Publisher, ver: pr.Version, scope: pr.Scope, prog: &pr,
+					dir: pr.InstallLocation, size: int64(pr.SizeKB) * 1024}
 				if pr.Hidden {
 					it.tags = append(it.tags, "oculto")
 				}
@@ -225,6 +274,7 @@ func (p *programPicker) load() {
 				items = append(items, it)
 			}
 			p.items = append(items, p.items...)
+			p.measure(items)
 		}
 	})
 	a.async(func() func() {
@@ -235,27 +285,58 @@ func (p *programPicker) load() {
 				p.appxErr = err.Error()
 				return
 			}
+			var items []*progItem
 			for i := range as {
 				ax := as[i]
-				it := &progItem{title: ax.Name, pub: ax.Publisher, ver: ax.Version, scope: "Store", appx: &ax, tags: []string{"Store"}}
+				it := &progItem{title: ax.Name, pub: ax.Publisher, ver: ax.Version, scope: "Store", appx: &ax, tags: []string{"Store"}, dir: ax.InstallLocation}
 				if ax.NonRemovable {
 					it.tags = append(it.tags, "del sistema")
 				}
-				p.items = append(p.items, it)
+				items = append(items, it)
 			}
+			p.items = append(p.items, items...)
+			p.measure(items)
 		}
 	})
 }
 
 func (p *programPicker) visible() []*progItem {
-	q := fold(strings.TrimSpace(p.search.Text()))
+	return filterProgs(p.items, strings.TrimSpace(p.search.Text()), sizeFilters[p.minSize].mb<<20, p.bySize)
+}
+
+// filterProgs aplica la búsqueda y el tamaño mínimo y ordena por nombre o
+// por tamaño (de mayor a menor; los de tamaño desconocido, al final).
+func filterProgs(items []*progItem, query string, minBytes int64, bySize bool) []*progItem {
+	q := fold(query)
 	var out []*progItem
-	for _, it := range p.items {
+	for _, it := range items {
+		if minBytes > 0 && it.size < minBytes {
+			continue
+		}
 		if q == "" || fuzzy(fold(it.title+" "+it.pub+" "+strings.Join(it.tags, " ")), q) {
 			out = append(out, it)
 		}
 	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if bySize && out[i].size != out[j].size {
+			return out[i].size > out[j].size
+		}
+		return fold(out[i].title) < fold(out[j].title)
+	})
 	return out
+}
+
+// sizeText es el tamaño que se muestra en la fila.
+func (it *progItem) sizeText() string {
+	switch {
+	case it.size > 0 && it.approx:
+		return "≥ " + inventory.HumanSize(it.size)
+	case it.size > 0:
+		return inventory.HumanSize(it.size)
+	case it.sizing:
+		return "midiendo…"
+	}
+	return "—"
 }
 
 func (p *programPicker) choose(it *progItem) {
@@ -298,7 +379,27 @@ func (p *programPicker) Layout(gtx C) D {
 	if p.refresh.Clicked(gtx) && p.loading == 0 {
 		p.load()
 	}
+	for i := range p.sortBtns {
+		if p.sortBtns[i].Clicked(gtx) {
+			p.bySize = i == 1
+			p.list.Position.First, p.list.Position.Offset = 0, 0
+		}
+	}
+	for i := range p.sizeBtns {
+		if p.sizeBtns[i].Clicked(gtx) {
+			p.minSize = i
+			p.list.Position.First, p.list.Position.Offset = 0, 0
+		}
+	}
 	vis := p.visible()
+	var total int64
+	measuring := 0
+	for _, it := range vis {
+		total += it.size
+		if it.sizing {
+			measuring++
+		}
+	}
 	if p.working == nil {
 		for _, it := range vis {
 			if it.click.Clicked(gtx) {
@@ -322,11 +423,53 @@ func (p *programPicker) Layout(gtx C) D {
 									layout.Rigid(a.label("Cargando…", sizeSmall, colMuted)),
 								)
 							}
-							return a.label(fmt.Sprintf("%d elementos", len(vis)), sizeSmall, colMuted)(gtx)
+							txt := plural(len(vis), "elemento", "elementos")
+							if total > 0 {
+								txt += " · " + inventory.HumanSize(total)
+							}
+							return a.label(txt, sizeSmall, colMuted)(gtx)
 						}),
 						layout.Rigid(spacer(10, 0)),
 						layout.Rigid(func(gtx C) D {
 							return a.button(gtx, &p.refresh, "", btnOpts{icon: icRefresh, disabled: p.loading > 0})
+						}),
+					)
+				})
+			}),
+			layout.Rigid(func(gtx C) D {
+				// Orden y filtro por tamaño.
+				return layout.Inset{Bottom: 10}.Layout(gtx, func(gtx C) D {
+					sizeItems := make([]segItem, len(sizeFilters))
+					for i, f := range sizeFilters {
+						sizeItems[i] = segItem{c: &p.sizeBtns[i], label: f.label}
+					}
+					sel := 0
+					if p.bySize {
+						sel = 1
+					}
+					return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+						layout.Rigid(a.label("Ordenar", sizeSmall, colPlaceholder)),
+						layout.Rigid(spacer(8, 0)),
+						layout.Rigid(func(gtx C) D {
+							return a.segmented(gtx, sel, []segItem{
+								{c: &p.sortBtns[0], icon: icList, label: "Nombre"},
+								{c: &p.sortBtns[1], icon: icBars, label: "Tamaño"},
+							})
+						}),
+						layout.Rigid(spacer(18, 0)),
+						layout.Rigid(a.label("Tamaño", sizeSmall, colPlaceholder)),
+						layout.Rigid(spacer(8, 0)),
+						layout.Rigid(func(gtx C) D { return a.segmented(gtx, p.minSize, sizeItems) }),
+						layout.Rigid(spacer(12, 0)),
+						layout.Rigid(func(gtx C) D {
+							if measuring == 0 {
+								return D{}
+							}
+							return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+								layout.Rigid(func(gtx C) D { return a.spinner(gtx, 12, colMuted) }),
+								layout.Rigid(spacer(6, 0)),
+								layout.Rigid(a.label(fmt.Sprintf("Midiendo %d…", measuring), sizeXS, colPlaceholder)),
+							)
 						}),
 					)
 				})
@@ -344,6 +487,9 @@ func (p *programPicker) Layout(gtx C) D {
 			layout.Flexed(1, func(gtx C) D {
 				return listFrame(gtx, func(gtx C) D {
 					if len(vis) == 0 && p.loading == 0 {
+						if p.minSize > 0 {
+							return a.emptyState(gtx, icDrive, "Ningún programa ocupa tanto", "Prueba con un tamaño menor o con «Todos».")
+						}
 						return a.emptyState(gtx, icSearch, "Sin resultados", "Prueba con otra búsqueda.")
 					}
 					return material.List(a.th, &p.list).Layout(gtx, len(vis), func(gtx C, i int) D {
@@ -395,6 +541,21 @@ func (p *programPicker) row(gtx C, it *progItem) D {
 					}))
 				}
 				return layout.Flex{Alignment: layout.Middle}.Layout(gtx, cs...)
+			}),
+			layout.Rigid(func(gtx C) D {
+				// Tamaño, alineado a la derecha en una columna fija.
+				col := colMuted
+				switch {
+				case it.size >= 1<<30:
+					col = colText
+				case it.size == 0:
+					col = colPlaceholder
+				}
+				w := gtx.Dp(84)
+				gtx.Constraints.Min.X, gtx.Constraints.Max.X = w, w
+				return layout.E.Layout(gtx, func(gtx C) D {
+					return a.text(gtx, textStyle{size: sizeSmall, color: col, lines: 1}, it.sizeText())
+				})
 			}),
 			layout.Rigid(spacer(12, 0)),
 			layout.Rigid(func(gtx C) D {

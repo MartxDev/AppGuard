@@ -138,6 +138,41 @@ func TestRenderScreens(t *testing.T) {
 	if !run.done {
 		t.Fatal("la desinstalación de la demo no terminó")
 	}
+	// Al salir del resultado, "Desinstalar limpio" empieza de nuevo y el
+	// programa ya no aparece en la lista.
+	r.a.goRoot("home")
+	r.a.goPage("uninstall")
+	src0, ok := r.a.section().top().(*sourceView)
+	if !ok {
+		t.Fatalf("tras desinstalar, la sección debía volver a la lista y muestra %T", r.a.section().top())
+	}
+	src0.progs.bySize = true
+	r.shot("05b-lista-por-tamano", 2500*time.Millisecond)
+	if len(src0.progs.items) == 0 {
+		t.Fatal("la lista de programas no se cargó")
+	}
+	for _, it := range src0.progs.items {
+		if strings.HasPrefix(it.title, "CoolPDF") {
+			t.Fatal("el programa desinstalado sigue apareciendo en la lista")
+		}
+		if it.prog != nil && it.size == 0 {
+			t.Errorf("%s no tiene tamaño", it.title)
+		}
+	}
+	vis := src0.progs.visible()
+	for i := 1; i < len(vis); i++ {
+		if vis[i].size > vis[i-1].size {
+			t.Fatalf("orden por tamaño incorrecto: %s antes que %s", vis[i-1].title, vis[i].title)
+		}
+	}
+	// Un segundo clic en la sección también reinicia un flujo terminado.
+	run2 := newRun(r.a, rv.target(), runUninstall, false)
+	r.a.push(run2)
+	r.frame(3 * time.Second)
+	r.a.navClick(r.a.sectionIndex("uninstall"))
+	if _, ok := r.a.section().top().(*sourceView); !ok {
+		t.Fatalf("el clic en la sección debía volver a la lista y muestra %T", r.a.section().top())
+	}
 
 	// Bloqueo: revisión con opciones y procesos.
 	r.a.goRoot("block")

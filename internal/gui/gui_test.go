@@ -120,3 +120,31 @@ func TestParseIcon(t *testing.T) {
 		}
 	}
 }
+
+func TestFilterProgs(t *testing.T) {
+	mk := func(title string, mb int64) *progItem { return &progItem{title: title, size: mb << 20} }
+	items := []*progItem{mk("zeta", 50), mk("Alfa", 2048), mk("beta", 0), mk("Gamma", 700)}
+	names := func(xs []*progItem) string {
+		var s []string
+		for _, x := range xs {
+			s = append(s, x.title)
+		}
+		return strings.Join(s, ",")
+	}
+	if got := names(filterProgs(items, "", 0, false)); got != "Alfa,beta,Gamma,zeta" {
+		t.Errorf("por nombre: %s", got)
+	}
+	if got := names(filterProgs(items, "", 0, true)); got != "Alfa,Gamma,zeta,beta" {
+		t.Errorf("por tamaño (desconocidos al final): %s", got)
+	}
+	if got := names(filterProgs(items, "", 500<<20, true)); got != "Alfa,Gamma" {
+		t.Errorf("> 500 MB: %s", got)
+	}
+	if got := names(filterProgs(items, "gam", 100<<20, false)); got != "Gamma" {
+		t.Errorf("búsqueda y tamaño: %s", got)
+	}
+	it := &progItem{size: 3 << 30, approx: true}
+	if it.sizeText() != "≥ 3 GB" || (&progItem{sizing: true}).sizeText() != "midiendo…" || (&progItem{}).sizeText() != "—" {
+		t.Errorf("sizeText: %q", it.sizeText())
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"fmt"
 	"os"
+	"time"
 
 	"appguard/internal/config"
 	"appguard/internal/core"
@@ -30,7 +31,11 @@ func (Backend) IsDemo() bool { return false }
 func (Backend) InstalledPrograms() ([]inventory.Program, error) {
 	return inventory.InstalledPrograms(), nil
 }
-func (Backend) AppxPackages() ([]inventory.Appx, error)       { return inventory.AppxPackages() }
+func (Backend) AppxPackages() ([]inventory.Appx, error) { return inventory.AppxPackages() }
+
+func (Backend) DirSize(path string) (int64, error) {
+	return inventory.DirSize(path, 400000, 20*time.Second)
+}
 func (Backend) ProcessGroups() ([]inventory.ProcGroup, error) { return inventory.ProcessGroups() }
 
 func (Backend) ValidateRule(r config.ProcessRule) error {

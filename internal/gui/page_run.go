@@ -72,6 +72,10 @@ func (v *runView) Title() string {
 // Busy impide volver atrás mientras trabaja.
 func (v *runView) Busy() bool { return !v.done }
 
+// Finished: una acción real terminada cierra el flujo (la simulación no: desde
+// ella se vuelve a la revisión para aplicar).
+func (v *runView) Finished() bool { return v.done && v.mode != runDry }
+
 func (v *runView) add(e logx.Entry) {
 	v.a.post(func() { v.lines = append(v.lines, runLine{lv: e.Level, msg: e.Msg, at: e.Time}) })
 }

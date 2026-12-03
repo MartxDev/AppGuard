@@ -65,6 +65,8 @@ const (
 	icClock    iconName = "O 12 12 10 M12 6 V12 L16 14"
 	icZap      iconName = "M13 2 L3 14 H12 L11 22 L21 10 H12 Z"
 	icList     iconName = "M8 6 H21 M8 12 H21 M8 18 H21 M3 6 H4 M3 12 H4 M3 18 H4"
+	icBars     iconName = "M12 20 V10 M18 20 V4 M6 20 V16"
+	icDrive    iconName = "M22 12 H2 M5.5 5 L2 12 V18 C2 19 3 20 4 20 H20 C21 20 22 19 22 18 V12 L18.5 5 C18.2 4.4 17.5 4 16.8 4 H7.2 C6.5 4 5.8 4.4 5.5 5 Z M6 16 H6.5 M10 16 H10.5"
 	icLogOut   iconName = "M9 21 H5 C4 21 3 20 3 19 V5 C3 4 4 3 5 3 H9 M16 17 L21 12 L16 7 M21 12 H9"
 )
 

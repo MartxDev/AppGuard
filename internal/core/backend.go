@@ -29,6 +29,8 @@ type Backend interface {
 	IsDemo() bool
 	InstalledPrograms() ([]inventory.Program, error)
 	AppxPackages() ([]inventory.Appx, error)
+	// DirSize mide lo que ocupa una carpeta de instalación (puede tardar).
+	DirSize(path string) (int64, error)
 	ProcessGroups() ([]inventory.ProcGroup, error)
 	ValidateRule(r config.ProcessRule) error
 	PreviewRule(r config.ProcessRule) ([]inventory.ProcGroup, error)

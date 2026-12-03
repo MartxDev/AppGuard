@@ -345,11 +345,35 @@ func (a *App) section() *section { return a.sections[a.cur] }
 func (a *App) goPage(id string) {
 	for i, s := range a.sections {
 		if s.id == id {
-			a.cur = i
-			a.showTop()
+			a.switchTo(i)
 			return
 		}
 	}
+}
+
+// finished lo implementan las vistas que cierran un flujo (una desinstalación
+// o un bloqueo ya aplicados): al salir de ellas no tiene sentido volver.
+type finished interface{ Finished() bool }
+
+// resetIfFinished devuelve la sección a una raíz nueva (que vuelve a cargar
+// sus datos) si su vista actual es el final de un flujo.
+func (a *App) resetIfFinished(i int) bool {
+	s := a.sections[i]
+	if f, ok := s.top().(finished); ok && f.Finished() {
+		s.stack = []View{s.root()}
+		return true
+	}
+	return false
+}
+
+// switchTo cambia de sección. Si se deja atrás un flujo terminado, esa
+// sección vuelve a empezar la próxima vez.
+func (a *App) switchTo(i int) {
+	if i != a.cur {
+		a.resetIfFinished(a.cur)
+	}
+	a.cur = i
+	a.showTop()
 }
 
 func (a *App) sectionIndex(id string) int {
@@ -364,9 +388,11 @@ func (a *App) sectionIndex(id string) int {
 // goRoot vuelve a la raíz de una sección (y la recrea para refrescarla).
 func (a *App) goRoot(id string) {
 	i := a.sectionIndex(id)
+	a.resetIfFinished(a.cur)
 	s := a.sections[i]
 	s.stack = []View{s.root()}
 	a.cur = i
+	a.showTop()
 }
 
 func (a *App) push(v View) {
@@ -490,22 +516,28 @@ func (a *App) handleKeys(gtx C) {
 			}
 		default:
 			if !a.installing && len(e.Name) == 1 && e.Name[0] >= '1' && e.Name[0] <= '6' {
-				a.cur = int(e.Name[0] - '1')
-				a.showTop()
+				a.switchTo(int(e.Name[0] - '1'))
 			}
 		}
+	}
+}
+
+// navClick es un clic en una sección de la barra lateral.
+func (a *App) navClick(i int) {
+	switch {
+	case a.cur == i && a.resetIfFinished(i):
+		a.showTop() // flujo terminado: la sección empieza de nuevo
+	case a.cur == i && len(a.sections[i].stack) > 1:
+		a.popTo(1) // un segundo clic vuelve a la raíz
+	default:
+		a.switchTo(i)
 	}
 }
 
 func (a *App) handleNav(gtx C) {
 	for i, s := range a.sections {
 		if s.nav.Clicked(gtx) {
-			if a.cur == i && len(s.stack) > 1 {
-				a.popTo(1) // un segundo clic vuelve a la raíz
-			} else {
-				a.cur = i
-				a.showTop()
-			}
+			a.navClick(i)
 		}
 	}
 	if a.palBtn.Clicked(gtx) {
