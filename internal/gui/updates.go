@@ -214,7 +214,7 @@ func (v *settingsView) updatesCard(gtx C) D {
 		return a.settingRow(gtx, title, sub, control)
 	}
 	off := a.upd == nil || u.saving
-	return panel(gtx, colSurface, colBorderSoft, 8, 16, rowsWithLines(
+	return panel(gtx, colSurface, colBorder, 12, 16, rowsWithLines(
 		status,
 		func(gtx C) D {
 			return a.settingRow(gtx, "Buscar actualizaciones automáticamente",
@@ -264,10 +264,10 @@ func (a *App) updateBanner(gtx C, b *updBanner) D {
 		a.updS.skipped = a.updS.st.Latest
 	}
 	return layout.Inset{Bottom: 20}.Layout(gtx, func(gtx C) D {
-		return panel(gtx, colElevated, colBorder, 8, 14, func(gtx C) D {
+		return panel(gtx, colSurface, colBorder, 12, 12, func(gtx C) D {
 			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-				layout.Rigid(iconW(icDownload, 18, colAccent)),
-				layout.Rigid(spacer(12, 0)),
+				layout.Rigid(iconTile(icDownload, colAccent, 34, 17)),
+				layout.Rigid(spacer(14, 0)),
 				layout.Flexed(1, func(gtx C) D {
 					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 						layout.Rigid(func(gtx C) D {
@@ -452,7 +452,7 @@ func (v *updateView) log(gtx C) D {
 	}
 	gtx.Constraints.Min.Y, gtx.Constraints.Max.Y = gtx.Dp(220), gtx.Dp(220)
 	return layout.Background{}.Layout(gtx,
-		func(gtx C) D { return frame(gtx, colLog, colBorderSoft, 8) },
+		func(gtx C) D { return frame(gtx, colLog, colBorder, 12) },
 		func(gtx C) D {
 			gtx.Constraints.Min = gtx.Constraints.Max
 			return layout.UniformInset(10).Layout(gtx, func(gtx C) D {

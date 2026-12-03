@@ -15,30 +15,32 @@ import (
 	"gioui.org/widget/material"
 )
 
-// Paleta "grafito": negros y grises neutros (sin tinte azul), con el gris
-// plata como acento y colores de estado sobrios.
+// Paleta: grafito oscuro con el azul del escudo como acento y un color por
+// estado (correcto, aviso, peligro, informativo).
 var (
-	colBg           = rgb(0x131313) // fondo del contenido
-	colSurface      = rgb(0x191919) // paneles, barra lateral, tarjetas
-	colChrome       = rgb(0x0c0c0c) // barra de título y de estado
-	colElevated     = rgb(0x1c1c1c) // diálogos, paleta, toasts
-	colBorder       = rgb(0x2c2c2c)
-	colBorderSoft   = rgb(0x222222)
-	colElement      = rgb(0x1d1d1d) // botones y campos de texto
-	colHover        = rgb(0x262626)
-	colSelected     = rgb(0x2e2e2e)
-	colText         = rgb(0xe8e8e8)
-	colMuted        = rgb(0xa3a3a3)
-	colPlaceholder  = rgb(0x6b6b6b)
-	colAccent       = rgb(0xd6d6d6) // gris plata: botón principal, interruptores
-	colAccentHover  = rgb(0xf0f0f0)
-	colAccentStrong = rgb(0xffffff)
-	colOnAccent     = rgb(0x111111) // texto e iconos sobre el acento
-	colLog          = rgb(0x0e0e0e) // fondo de los registros
-	colSuccess      = rgb(0x8fbf7a)
-	colWarning      = rgb(0xd9b46c)
-	colError        = rgb(0xe0676b)
-	colInfo         = rgb(0x8fa6c4) // gris acero
+	colBg           = rgb(0x111214) // fondo del contenido
+	colSurface      = rgb(0x17181b) // tarjetas y paneles
+	colChrome       = rgb(0x0c0d0f) // barra de título, lateral y barra de estado
+	colElevated     = rgb(0x1d1f23) // diálogos, paleta, toasts
+	colBorder       = rgb(0x26282d)
+	colBorderSoft   = rgb(0x1f2125)
+	colBorderStrong = rgb(0x33363c) // borde de botones y campos
+	colElement      = rgb(0x1d1f23) // botones y campos de texto
+	colHover        = rgb(0x23252a)
+	colSelected     = rgb(0x2a2d33)
+	colText         = rgb(0xecedee)
+	colMuted        = rgb(0xa9adb4)
+	colPlaceholder  = rgb(0x8a8f98)
+	colAccent       = rgb(0x4c8dff) // azul del escudo: acción principal, foco
+	colAccentHover  = rgb(0x6aa1ff)
+	colAccentStrong = rgb(0x3a78e6)
+	colAccentText   = rgb(0x8ab4ff) // enlaces y texto azul sobre fondo oscuro
+	colOnAccent     = rgb(0xffffff) // texto e iconos sobre el acento
+	colLog          = rgb(0x0e0f11) // fondo de los registros
+	colSuccess      = rgb(0x3fb68b)
+	colWarning      = rgb(0xe5a54b)
+	colError        = rgb(0xf0616d)
+	colInfo         = rgb(0x8b7cf6)
 	colShadow       = color.NRGBA{A: 0xa0}
 	colScrim        = color.NRGBA{A: 0xb0}
 )
@@ -72,7 +74,7 @@ func newTheme() *material.Theme {
 	th.Shaper = text.NewShaper(text.NoSystemFonts(), text.WithCollection(loadFonts()))
 	th.Face = faceUI
 	th.TextSize = sizeBody
-	th.Palette = material.Palette{Bg: colBg, Fg: colText, ContrastBg: colAccent, ContrastFg: rgb(0x14171c)}
+	th.Palette = material.Palette{Bg: colBg, Fg: colText, ContrastBg: colAccent, ContrastFg: colOnAccent}
 	return th
 }
 

@@ -57,8 +57,11 @@ Sin interfaz: `appguard setup --quiet [--no-desktop] [--no-tray]`.
 
 ## Uso rápido
 
-La ventana sigue el estilo de Zed:
+La ventana sigue el estilo de Zed, oscura y con el azul del escudo como acento:
 
+- **Inicio**: el estado de la protección de un vistazo (protegido, servicio detenido o sin instalar, con su botón para arreglarlo), un resumen con tendencias, la gráfica de lo que ha hecho AppGuard en los últimos 7 o 30 días, accesos rápidos y la actividad reciente;
+- **Apps vigiladas**: cada app con su monograma, su estado, tendencias de bloqueos y procesos finalizados, lo que vigila y su historial;
+- **ejecución por pasos**: al aplicar o desinstalar se ve en qué fase está (persistencia, procesos, desinstalador oficial, limpieza, bloqueo, comprobación), con un resumen final (espacio liberado, elementos borrados…) y el registro detallado plegado;
 - **lateral** con las secciones;
 - **migas de pan** para volver atrás;
 - **barra de estado** con el servicio, las apps vigiladas y los avisos;
@@ -139,8 +142,8 @@ Desde la consola: `appguard update` (o `appguard update --check` para solo compr
 #### Publicar una versión
 
 ```bash
-git tag v0.2.0
-git push origin v0.2.0
+git tag v0.3.0
+git push origin v0.3.0
 ```
 
 El flujo `.github/workflows/release.yml` compila en Windows, pasa los tests, genera `checksums.txt` y crea la versión con los ejecutables (la app de prueba `fakeintrusive` no se publica). Una etiqueta con guion (`v0.3.0-rc.1`) se publica como preliminar.

@@ -82,6 +82,9 @@ func ago(t time.Time) string {
 	case d < 7*24*time.Hour:
 		return fmt.Sprintf("hace %d días", int(d.Hours()/24))
 	}
+	if t.Year() == time.Now().Year() {
+		return t.Format("02/01 15:04")
+	}
 	return t.Format("02/01/2006 15:04")
 }
 

@@ -323,7 +323,7 @@ func (v *reviewView) Layout(gtx C) D {
 	items = append(items, gap(24), a.sectionTitle("Lo que se ha encontrado"))
 	if len(v.sections) == 0 {
 		items = append(items, func(gtx C) D {
-			return a.callout(gtx, colInfo, icInfo, "No se encontró nada más", "Solo se usará el nombre de la app.")
+			return a.callout(gtx, colAccent, icInfo, "No se encontró nada más", "Solo se usará el nombre de la app.")
 		})
 	}
 	for _, s := range v.sections {
@@ -335,7 +335,11 @@ func (v *reviewView) Layout(gtx C) D {
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Flexed(1, func(gtx C) D { return a.scrollPage(gtx, &v.list, items...) }),
 		layout.Rigid(func(gtx C) D { return hline(gtx, colBorder) }),
-		layout.Rigid(v.footer),
+		layout.Rigid(func(gtx C) D {
+			d := v.footer(gtx)
+			a.footerH = d.Size.Y // los avisos flotantes se colocan por encima
+			return d
+		}),
 	)
 }
 
@@ -405,7 +409,7 @@ func (v *reviewView) options(gtx C) D {
 	if v.base.Action == config.ActionRemove {
 		add(row(&v.tomb, "Bloquear la carpeta de instalación", "Tras borrarla, deja un bloqueo que impide reinstalar en ella."))
 	}
-	return panel(gtx, colSurface, colBorderSoft, 8, 12, func(gtx C) D {
+	return panel(gtx, colSurface, colBorder, 12, 14, func(gtx C) D {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
 	})
 }
@@ -419,7 +423,7 @@ func (v *reviewView) sectionCard(gtx C, s *reviewSection) D {
 			n++
 		}
 	}
-	return panel(gtx, colSurface, colBorderSoft, 8, 0, func(gtx C) D {
+	return panel(gtx, colSurface, colBorder, 12, 0, func(gtx C) D {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx C) D {
 				return s.all.Layout(gtx, func(gtx C) D {
@@ -497,7 +501,7 @@ func (v *reviewView) itemRow(gtx C, b *widget.Bool, label string, disabled bool)
 func (v *reviewView) footer(gtx C) D {
 	a := v.a
 	paintBg(gtx, colSurface)
-	return layout.Inset{Top: 12, Bottom: 12, Left: 28, Right: 28}.Layout(gtx, func(gtx C) D {
+	return layout.Inset{Top: 12, Bottom: 12, Left: 32, Right: 32}.Layout(gtx, func(gtx C) D {
 		return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 			layout.Flexed(1, func(gtx C) D {
 				switch {

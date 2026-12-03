@@ -258,14 +258,14 @@ func (w *setupWizard) options(gtx C) D {
 		}),
 		layout.Rigid(gap(22)),
 		layout.Rigid(func(gtx C) D {
-			return panel(gtx, colSurface, colBorderSoft, 8, 16, rowsWithLines(
+			return panel(gtx, colSurface, colBorder, 12, 16, rowsWithLines(
 				opt(&w.desktop, "Acceso directo en el escritorio", "Siempre se crea en el menú Inicio."),
 				opt(&w.tray, "Icono en la bandeja al iniciar sesión", "Necesario para recibir avisos cuando AppGuard bloquee una app."),
 			))
 		}),
 		layout.Rigid(gap(14)),
 		layout.Rigid(func(gtx C) D {
-			return a.callout(gtx, colInfo, icInfo, "", "Se instala para todos los usuarios del equipo. Puedes cambiar estas opciones después en Ajustes.")
+			return a.callout(gtx, colAccent, icInfo, "", "Se instala para todos los usuarios del equipo. Puedes cambiar estas opciones después en Ajustes.")
 		}),
 		layout.Rigid(gap(24)),
 		layout.Rigid(func(gtx C) D {
@@ -343,7 +343,7 @@ func (w *setupWizard) progress(gtx C, working, done, doneBody string) D {
 		layout.Rigid(func(gtx C) D {
 			gtx.Constraints.Min.Y, gtx.Constraints.Max.Y = gtx.Dp(200), gtx.Dp(200)
 			return layout.Background{}.Layout(gtx,
-				func(gtx C) D { return frame(gtx, colLog, colBorderSoft, 8) },
+				func(gtx C) D { return frame(gtx, colLog, colBorder, 12) },
 				func(gtx C) D {
 					gtx.Constraints.Min = gtx.Constraints.Max
 					return layout.UniformInset(10).Layout(gtx, func(gtx C) D {

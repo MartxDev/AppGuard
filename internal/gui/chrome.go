@@ -21,7 +21,7 @@ import (
 // doble clic para maximizar, el ajuste a los bordes y el redimensionado.
 
 const (
-	titleBarH  unit.Dp = 40
+	titleBarH  unit.Dp = 44
 	winButtonW unit.Dp = 46
 )
 
@@ -91,10 +91,10 @@ func (a *App) winButton(gtx C, c *widget.Clickable, ic iconName, danger bool) D 
 		switch {
 		case danger && c.Pressed():
 			paint.FillShape(gtx.Ops, alpha(colCloseHover, 0xc0), clip.Rect{Max: sz}.Op())
-			fg = colAccentStrong
+			fg = colOnAccent
 		case danger && c.Hovered():
 			paint.FillShape(gtx.Ops, colCloseHover, clip.Rect{Max: sz}.Op())
-			fg = colAccentStrong
+			fg = colOnAccent
 		case c.Pressed():
 			paint.FillShape(gtx.Ops, colSelected, clip.Rect{Max: sz}.Op())
 			fg = colText

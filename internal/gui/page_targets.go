@@ -2,14 +2,22 @@ package gui
 
 import (
 	"fmt"
+	"image"
+	"image/color"
 	"strings"
+	"time"
 
 	"gioui.org/font"
 	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/op/clip"
+	"gioui.org/op/paint"
+	"gioui.org/unit"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 
 	"appguard/internal/config"
+	"appguard/internal/events"
 )
 
 // targetsView lista las apps vigiladas con un panel de detalle a la derecha.
@@ -18,6 +26,7 @@ type targetsView struct {
 	loaded bool
 	cfg    *config.Config
 	st     *config.State
+	evs    []events.Event
 	err    string
 	sel    string
 	search widget.Editor
@@ -45,8 +54,10 @@ func (v *targetsView) load() {
 	a.async(func() func() {
 		cfg, err := a.b.LoadConfig()
 		st := a.b.LoadState()
+		evs, _ := a.b.RecentEvents(500)
 		return func() {
 			v.loaded = true
+			v.evs = evs
 			if err != nil {
 				v.err = err.Error()
 				return
@@ -154,9 +165,9 @@ func (v *targetsView) listPane(gtx C, ts []config.Target) D {
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 					layout.Rigid(func(gtx C) D {
 						return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-							layout.Flexed(1, a.bold(fmt.Sprintf("%d apps", len(ts)), sizeBody, colText)),
+							layout.Flexed(1, a.bold(plural(len(ts), "app vigilada", "apps vigiladas"), sizeLarge, colText)),
 							layout.Rigid(func(gtx C) D {
-								return a.button(gtx, &v.addBtn, "Añadir", btnOpts{icon: icPlus, small: true})
+								return a.button(gtx, &v.addBtn, "Añadir", btnOpts{kind: btnPrimary, icon: icPlus, small: true})
 							}),
 						)
 					}),
@@ -178,7 +189,7 @@ func (v *targetsView) listPane(gtx C, ts []config.Target) D {
 					c = new(widget.Clickable)
 					v.rows[t.ID] = c
 				}
-				return layout.Inset{Left: 6, Right: 6, Bottom: 2}.Layout(gtx, func(gtx C) D {
+				return layout.Inset{Left: 10, Right: 10, Bottom: 4}.Layout(gtx, func(gtx C) D {
 					gtx.Constraints.Min.X = gtx.Constraints.Max.X
 					return rowClick(gtx, c, t.ID == v.sel, func(gtx C) D { return v.row(gtx, t) })
 				})
@@ -196,10 +207,19 @@ func (v *targetsView) row(gtx C, t config.Target) D {
 	} else if st != nil && (st.LastError != "" || len(st.LastEnforceNotes) > 0) {
 		status = colWarning
 	}
-	return layout.Inset{Top: 8, Bottom: 8, Left: 10, Right: 10}.Layout(gtx, func(gtx C) D {
+	return layout.Inset{Top: 9, Bottom: 9, Left: 10, Right: 10}.Layout(gtx, func(gtx C) D {
 		return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-			layout.Rigid(func(gtx C) D { return dot(gtx, status, 7) }),
-			layout.Rigid(spacer(10, 0)),
+			layout.Rigid(func(gtx C) D {
+				d := a.monogram(gtx, t.DisplayName, 36)
+				// Punto de estado en la esquina, con un aro del color de fondo.
+				ring, in := gtx.Dp(14), gtx.Dp(10)
+				x, y := d.Size.X-ring+gtx.Dp(3), d.Size.Y-ring+gtx.Dp(3)
+				paint.FillShape(gtx.Ops, colBg, clip.Ellipse{Min: image.Pt(x, y), Max: image.Pt(x+ring, y+ring)}.Op(gtx.Ops))
+				o := (ring - in) / 2
+				paint.FillShape(gtx.Ops, status, clip.Ellipse{Min: image.Pt(x+o, y+o), Max: image.Pt(x+o+in, y+o+in)}.Op(gtx.Ops))
+				return d
+			}),
+			layout.Rigid(spacer(12, 0)),
 			layout.Flexed(1, func(gtx C) D {
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 					layout.Rigid(func(gtx C) D {
@@ -210,7 +230,7 @@ func (v *targetsView) row(gtx C, t config.Target) D {
 						if !t.Enabled {
 							s = "En pausa · " + s
 						}
-						return a.text(gtx, textStyle{size: sizeXS, color: colPlaceholder, lines: 1}, s)
+						return a.text(gtx, textStyle{size: sizeSmall, color: colPlaceholder, lines: 1}, s)
 					}),
 				)
 			}),
@@ -219,7 +239,10 @@ func (v *targetsView) row(gtx C, t config.Target) D {
 				if st == nil || st.Kills+st.Blocked == 0 {
 					return D{}
 				}
-				return a.label(fmt.Sprintf("%d", st.Kills+st.Blocked), sizeXS, colMuted)(gtx)
+				return layout.Flex{Axis: layout.Vertical, Alignment: layout.End}.Layout(gtx,
+					layout.Rigid(a.bold(fmt.Sprint(st.Kills+st.Blocked), sizeBody, colText)),
+					layout.Rigid(a.label(ago(st.LastActivity()), sizeXS, colPlaceholder)),
+				)
 			}),
 		)
 	})
@@ -228,7 +251,7 @@ func (v *targetsView) row(gtx C, t config.Target) D {
 func actionShort(a config.Action) string {
 	switch a {
 	case config.ActionKill:
-		return "Finalizar procesos"
+		return "Solo finalizar procesos"
 	case config.ActionRemove:
 		return "Desinstalar y bloquear"
 	}
@@ -307,23 +330,45 @@ func (v *targetsView) detailPane(gtx C) D {
 	}
 	return a.scrollPage(gtx, &v.detail,
 		func(gtx C) D {
-			return layout.Inset{Bottom: 16}.Layout(gtx, func(gtx C) D {
-				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-					layout.Rigid(func(gtx C) D {
-						return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-							layout.Flexed(1, func(gtx C) D {
-								return a.text(gtx, textStyle{size: sizeH2, color: colText, weight: font.SemiBold, lines: 1}, t.DisplayName)
-							}),
+			return layout.Inset{Bottom: 18}.Layout(gtx, func(gtx C) D {
+				return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(func(gtx C) D { return a.monogram(gtx, t.DisplayName, 54) }),
+					layout.Rigid(spacer(16, 0)),
+					layout.Flexed(1, func(gtx C) D {
+						return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 							layout.Rigid(func(gtx C) D {
-								if t.Enabled {
-									return a.pill(gtx, "Activa", colSuccess)
+								return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+									layout.Flexed(1, func(gtx C) D {
+										gtx.Constraints.Min.X = 0
+										return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+											layout.Rigid(func(gtx C) D {
+												return a.text(gtx, textStyle{size: sizeH1, color: colText, weight: font.Bold, lines: 1}, t.DisplayName)
+											}),
+											layout.Rigid(spacer(12, 0)),
+											layout.Rigid(func(gtx C) D {
+												if t.Enabled {
+													return a.chip(gtx, "Vigilando", colSuccess)
+												}
+												return a.chip(gtx, "En pausa", colMuted)
+											}),
+										)
+									}),
+								)
+							}),
+							layout.Rigid(gap(3)),
+							layout.Rigid(func(gtx C) D {
+								parts := []string{}
+								if p := strings.TrimSpace(t.Publisher); p != "" {
+									parts = append(parts, p)
 								}
-								return a.pill(gtx, "En pausa", colMuted)
+								parts = append(parts, t.Action.Label())
+								if !t.CreatedAt.IsZero() {
+									parts = append(parts, "vigilada desde el "+t.CreatedAt.Format("02/01/2006"))
+								}
+								return a.label(strings.Join(parts, " · "), sizeSmall, colMuted)(gtx)
 							}),
 						)
 					}),
-					layout.Rigid(gap(4)),
-					layout.Rigid(a.label(strings.TrimSpace(t.Publisher+"  ·  "+t.Action.Label()), sizeSmall, colMuted)),
 				)
 			})
 		},
@@ -340,16 +385,17 @@ func (v *targetsView) detailPane(gtx C) D {
 				layout.Rigid(func(gtx C) D { return a.button(gtx, &v.pauseBtn, pause, btnOpts{icon: pauseIc}) }),
 				layout.Flexed(1, fill),
 				layout.Rigid(func(gtx C) D {
-					return a.button(gtx, &v.unblockBtn, "Desbloquear", btnOpts{kind: btnDanger, icon: icUnlock})
+					return a.button(gtx, &v.unblockBtn, "Desbloquear…", btnOpts{kind: btnDanger, icon: icUnlock})
 				}),
 			)
 		},
 		gap(20),
 		func(gtx C) D { return v.stateCards(gtx, t, st) },
 		func(gtx C) D { return v.problems(gtx, st) },
-		gap(20),
-		a.sectionTitle("Qué incluye"),
+		gap(16),
 		func(gtx C) D { return v.contents(gtx, t) },
+		gap(16),
+		func(gtx C) D { return v.history(gtx, t) },
 	)
 }
 
@@ -358,24 +404,121 @@ func (v *targetsView) stateCards(gtx C, t *config.Target, st *config.TargetState
 	if st == nil {
 		st = &config.TargetState{}
 	}
-	stat := func(label, value string) layout.Widget {
+	now := time.Now()
+	var mine []events.Event
+	removed := 0
+	var lastRemoved time.Time
+	for _, e := range v.evs {
+		if e.TargetID != t.ID {
+			continue
+		}
+		mine = append(mine, e)
+		if e.Kind == events.KindRemoved {
+			removed += max(1, e.Count)
+			lastRemoved = e.Time
+		}
+	}
+	when := func(prefix string, t time.Time) string {
+		if t.IsZero() {
+			return "todavía nunca"
+		}
+		return prefix + " " + ago(t)
+	}
+	stat := func(label, value, sub string, col color.NRGBA, vals []int) layout.Widget {
 		return func(gtx C) D {
 			return card(gtx, func(gtx C) D {
+				gtx.Constraints.Min.X = gtx.Constraints.Max.X
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 					layout.Rigid(a.label(label, sizeSmall, colMuted)),
-					layout.Rigid(gap(6)),
-					layout.Rigid(a.bold(value, sizeLarge, colText)),
+					layout.Rigid(gap(4)),
+					layout.Rigid(func(gtx C) D {
+						return a.text(gtx, textStyle{size: unit.Sp(22), color: colText, weight: font.Bold, lines: 1}, value)
+					}),
+					layout.Rigid(gap(4)),
+					layout.Rigid(func(gtx C) D { return sparkLine(gtx, vals, col) }),
+					layout.Rigid(gap(4)),
+					layout.Rigid(a.label(sub, sizeXS, colPlaceholder)),
 				)
 			})
 		}
 	}
-	return grid(gtx, columns(gtx, 112, 5), 10, 10,
-		stat("Bloqueos", fmt.Sprint(st.Blocked)),  // aperturas impedidas (IFEO)
-		stat("Finalizados", fmt.Sprint(st.Kills)), // procesos cerrados
-		stat("Intervenciones", fmt.Sprint(st.Enforcements)),
-		stat("Detectada", ago(st.LastActivity())),
-		stat("Aplicada", ago(st.LastEnforce)),
+	return grid(gtx, columns(gtx, 150, 4), 10, 10,
+		stat("Bloqueos al abrir", fmt.Sprint(st.Blocked), when("última", st.LastBlocked), colWarning, perDay(mine, events.KindBlocked, 14, now)),
+		stat("Procesos finalizados", fmt.Sprint(st.Kills), when("detectada", st.LastActivity()), colAccent, perDay(mine, events.KindKill, 14, now)),
+		stat("Intervenciones", fmt.Sprint(st.Enforcements), when("aplicada", st.LastEnforce), colInfo, make([]int, 14)),
+		stat("Reinstalaciones", fmt.Sprint(removed), when("última", lastRemoved), colSuccess, perDay(mine, events.KindRemoved, 14, now)),
 	)
+}
+
+// history son los últimos eventos de la app.
+func (v *targetsView) history(gtx C, t *config.Target) D {
+	a := v.a
+	var mine []events.Event
+	for i := len(v.evs) - 1; i >= 0 && len(mine) < 5; i-- {
+		if v.evs[i].TargetID == t.ID {
+			mine = append(mine, v.evs[i])
+		}
+	}
+	return panel(gtx, colSurface, colBorder, 12, 0, func(gtx C) D {
+		gtx.Constraints.Min.X = gtx.Constraints.Max.X
+		rows := []layout.FlexChild{
+			layout.Rigid(func(gtx C) D {
+				return layout.Inset{Top: 12, Bottom: 12, Left: 16, Right: 16}.Layout(gtx, a.bold("Historial", sizeBody, colText))
+			}),
+			layout.Rigid(func(gtx C) D { return hline(gtx, colBorderSoft) }),
+		}
+		type step struct {
+			title string
+			at    time.Time
+			col   color.NRGBA
+		}
+		var steps []step
+		for _, e := range mine {
+			kind, col := eventKind(e.Kind)
+			title := kind + ": " + e.Body()
+			if e.Kind == events.KindKill {
+				title = e.Body()
+			}
+			steps = append(steps, step{title, e.Time, col})
+		}
+		if !t.CreatedAt.IsZero() {
+			steps = append(steps, step{"Empezó a vigilarse", t.CreatedAt, colSuccess})
+		}
+		if len(steps) == 0 {
+			rows = append(rows, layout.Rigid(func(gtx C) D {
+				return layout.UniformInset(16).Layout(gtx, a.label("Sin actividad todavía.", sizeBody, colMuted))
+			}))
+		}
+		for i, st := range steps {
+			st, last := st, i == len(steps)-1
+			rows = append(rows, layout.Rigid(func(gtx C) D {
+				return layout.Inset{Top: 10, Left: 16, Right: 16, Bottom: 0}.Layout(gtx, func(gtx C) D {
+					m := op.Record(gtx.Ops)
+					d := layout.Inset{Left: 24, Bottom: 10}.Layout(gtx, func(gtx C) D {
+						return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+							layout.Rigid(func(gtx C) D {
+								return a.text(gtx, textStyle{size: sizeBody, color: colText, weight: font.Medium, lines: 2}, st.title)
+							}),
+							layout.Rigid(a.label(ago(st.at), sizeSmall, colPlaceholder)),
+						)
+					})
+					call := m.Stop()
+					// Punto y línea de la cronología.
+					dsz := gtx.Dp(10)
+					top := gtx.Dp(5)
+					paint.FillShape(gtx.Ops, st.col, clip.Ellipse{Min: image.Pt(0, top), Max: image.Pt(dsz, top+dsz)}.Op(gtx.Ops))
+					if !last {
+						lw := max(1, gtx.Dp(2))
+						fillRect(gtx, colBorder, image.Rect(dsz/2-lw/2, top+dsz+gtx.Dp(4), dsz/2-lw/2+lw, d.Size.Y+gtx.Dp(10)), 0)
+					}
+					call.Add(gtx.Ops)
+					return d
+				})
+			}))
+		}
+		rows = append(rows, layout.Rigid(gap(6)))
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
+	})
 }
 
 func (v *targetsView) problems(gtx C, st *config.TargetState) D {
@@ -444,32 +587,50 @@ func (v *targetsView) contents(gtx C, t *config.Target) D {
 		{icLayers, "Paquetes de la Store", len(appx), appx},
 		{icBan, "Bloqueo por nombre (IFEO)", len(t.IFEONames), t.IFEONames},
 	}
-	return panel(gtx, colSurface, colBorderSoft, 8, 4, func(gtx C) D {
-		var rows []layout.FlexChild
+	total := 0
+	for _, it := range items {
+		total += it.n
+	}
+	return panel(gtx, colSurface, colBorder, 12, 0, func(gtx C) D {
+		gtx.Constraints.Min.X = gtx.Constraints.Max.X
+		rows := []layout.FlexChild{
+			layout.Rigid(func(gtx C) D {
+				return layout.Inset{Top: 12, Bottom: 12, Left: 16, Right: 16}.Layout(gtx, func(gtx C) D {
+					return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+						layout.Flexed(1, a.bold("Qué vigila", sizeBody, colText)),
+						layout.Rigid(a.label(plural(total, "elemento", "elementos"), sizeSmall, colPlaceholder)),
+					)
+				})
+			}),
+		}
 		first := true
 		for _, it := range items {
 			if it.n == 0 {
 				continue
 			}
 			it := it
-			if !first {
-				rows = append(rows, layout.Rigid(func(gtx C) D {
-					return layout.Inset{Left: 12, Right: 12}.Layout(gtx, func(gtx C) D { return hline(gtx, colBorderSoft) })
-				}))
-			}
+			rows = append(rows, layout.Rigid(func(gtx C) D { return hline(gtx, colBorderSoft) }))
 			first = false
 			rows = append(rows, layout.Rigid(func(gtx C) D {
 				gtx.Constraints.Min.X = gtx.Constraints.Max.X
-				return layout.Inset{Top: 10, Bottom: 10, Left: 12, Right: 12}.Layout(gtx, func(gtx C) D {
+				return layout.Inset{Top: 12, Bottom: 12, Left: 16, Right: 16}.Layout(gtx, func(gtx C) D {
 					return layout.Flex{Alignment: layout.Start}.Layout(gtx,
-						layout.Rigid(iconW(it.ic, 15, colMuted)),
-						layout.Rigid(spacer(10, 0)),
+						layout.Rigid(func(gtx C) D {
+							px := gtx.Dp(28)
+							fillRect(gtx, colElevated, image.Rect(0, 0, px, px), gtx.Dp(7))
+							off := op.Offset(image.Pt((px-gtx.Dp(15))/2, (px-gtx.Dp(15))/2)).Push(gtx.Ops)
+							drawIcon(gtx, it.ic, 15, colMuted)
+							off.Pop()
+							return D{Size: image.Pt(px, px)}
+						}),
+						layout.Rigid(spacer(12, 0)),
 						layout.Flexed(1, func(gtx C) D {
 							return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-								layout.Rigid(a.label(it.label, sizeBody, colText)),
+								layout.Rigid(a.bold(it.label, sizeBody, colText)),
+								layout.Rigid(gap(2)),
 								layout.Rigid(func(gtx C) D {
 									s := strings.Join(it.list, "  ·  ")
-									return a.text(gtx, textStyle{size: sizeSmall, color: colPlaceholder, lines: 2, mono: true}, s)
+									return a.text(gtx, textStyle{size: sizeSmall, color: rgb(0xc9ccd1), lines: 2, mono: true}, s)
 								}),
 							)
 						}),
@@ -479,8 +640,8 @@ func (v *targetsView) contents(gtx C, t *config.Target) D {
 			}))
 		}
 		if first {
-			rows = append(rows, layout.Rigid(func(gtx C) D {
-				return layout.UniformInset(12).Layout(gtx, a.label("Sin elementos.", sizeBody, colMuted))
+			rows = append(rows, layout.Rigid(func(gtx C) D { return hline(gtx, colBorderSoft) }), layout.Rigid(func(gtx C) D {
+				return layout.UniformInset(16).Layout(gtx, a.label("Sin elementos.", sizeBody, colMuted))
 			}))
 		}
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)

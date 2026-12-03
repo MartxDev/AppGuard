@@ -77,7 +77,7 @@ func (a *App) layoutToasts(gtx C) {
 
 	w := gtx.Dp(360)
 	margin := gtx.Dp(16)
-	y := gtx.Constraints.Max.Y - gtx.Dp(26) - margin
+	y := gtx.Constraints.Max.Y - gtx.Dp(28) - margin - a.footerH
 	for i := len(keep) - 1; i >= 0; i-- {
 		t := keep[i]
 		m := op.Record(gtx.Ops)
@@ -112,17 +112,16 @@ func (a *App) toastCard(gtx C, t *toast) D {
 				o := gtx.Dp(unit.Dp(i * 2))
 				fillRect(gtx, alpha(colShadow, uint8(0x18*i)), image.Rect(-o/2, o/2, sz.X+o/2, sz.Y+o), gtx.Dp(10))
 			}
-			fillRect(gtx, colElevated, image.Rectangle{Max: sz}, gtx.Dp(8))
-			strokeRect(gtx, colBorder, image.Rectangle{Max: sz}, gtx.Dp(8), max(1, gtx.Dp(1)))
-			fillRect(gtx, col, image.Rect(0, gtx.Dp(10), gtx.Dp(3), sz.Y-gtx.Dp(10)), gtx.Dp(2))
+			fillRect(gtx, colElevated, image.Rectangle{Max: sz}, gtx.Dp(12))
+			strokeRect(gtx, colBorderStrong, image.Rectangle{Max: sz}, gtx.Dp(12), max(1, gtx.Dp(1)))
 			return D{Size: sz}
 		}),
 		layout.Stacked(func(gtx C) D {
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
 			return layout.Inset{Top: 12, Bottom: 12, Left: 16, Right: 10}.Layout(gtx, func(gtx C) D {
 				return layout.Flex{Alignment: layout.Start}.Layout(gtx,
-					layout.Rigid(iconW(ic, 16, col)),
-					layout.Rigid(spacer(10, 0)),
+					layout.Rigid(iconW(ic, 17, col)),
+					layout.Rigid(spacer(12, 0)),
 					layout.Flexed(1, func(gtx C) D {
 						return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 							layout.Rigid(func(gtx C) D {

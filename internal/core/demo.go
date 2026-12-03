@@ -527,12 +527,26 @@ func (d *demoBackend) BlockedTail(int) ([]string, error) {
 
 func (d *demoBackend) RecentEvents(n int) ([]events.Event, error) {
 	now := d.start
-	evs := []events.Event{
-		{Time: now.Add(-26 * time.Hour), Kind: events.KindRemoved, Target: "Shady Toolbar Updater", Detail: `programa instalado Shady Toolbar Updater; carpeta C:\ProgramData\ShadyToolbar`, Count: 2},
-		{Time: now.Add(-3 * time.Hour), Kind: events.KindKill, Target: "FakeIntrusive Test App", Detail: "fk_8812.exe, fk_1290.exe", Count: 2},
-		{Time: now.Add(-time.Hour), Kind: events.KindBlocked, Target: "FakeIntrusive Test App", Detail: "fk_8812.exe", Count: 1},
-		{Time: now.Add(-12 * time.Minute), Kind: events.KindKill, Target: "CoolPDF Reader 4.2", Detail: "coolpdf.exe", Count: 1},
+	day := 24 * time.Hour
+	var evs []events.Event
+	// Actividad de las últimas semanas (para las gráficas de Inicio).
+	for _, h := range []struct {
+		days  int
+		kind  events.Kind
+		count int
+	}{{29, events.KindKill, 1}, {26, events.KindKill, 2}, {26, events.KindBlocked, 1}, {21, events.KindKill, 1},
+		{19, events.KindKill, 3}, {15, events.KindBlocked, 1}, {11, events.KindKill, 2}, {9, events.KindBlocked, 1},
+		{7, events.KindKill, 4}, {6, events.KindKill, 1}, {4, events.KindBlocked, 1}, {3, events.KindKill, 2}} {
+		e := events.Event{Time: now.Add(-time.Duration(h.days)*day - 5*time.Hour), Kind: h.kind, TargetID: "fakeintrusive",
+			Target: "FakeIntrusive Test App", Detail: "fk_8812.exe", Count: h.count}
+		evs = append(evs, e)
 	}
+	evs = append(evs,
+		events.Event{Time: now.Add(-26 * time.Hour), Kind: events.KindRemoved, TargetID: "shady-toolbar", Target: "Shady Toolbar Updater", Detail: `programa instalado Shady Toolbar Updater; carpeta C:\ProgramData\ShadyToolbar`, Count: 2},
+		events.Event{Time: now.Add(-3 * time.Hour), Kind: events.KindKill, TargetID: "fakeintrusive", Target: "FakeIntrusive Test App", Detail: "fk_8812.exe, fk_1290.exe", Count: 2},
+		events.Event{Time: now.Add(-time.Hour), Kind: events.KindBlocked, TargetID: "fakeintrusive", Target: "FakeIntrusive Test App", Detail: "fk_8812.exe", Count: 1},
+		events.Event{Time: now.Add(-12 * time.Minute), Kind: events.KindKill, Target: "CoolPDF Reader 4.2", Detail: "coolpdf.exe", Count: 1},
+	)
 	if len(evs) > n {
 		evs = evs[len(evs)-n:]
 	}

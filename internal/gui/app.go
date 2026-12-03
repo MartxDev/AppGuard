@@ -144,6 +144,9 @@ type App struct {
 	sideBtn                  widget.Clickable
 	closing                  bool
 	hwnd                     uintptr // ventana nativa (para los diálogos de archivo)
+	// footerH: alto de la barra de acciones fija de la vista actual (si la
+	// tiene), para que los avisos flotantes no la tapen.
+	footerH int
 }
 
 // Run abre la ventana y bloquea hasta que se cierra.
@@ -477,6 +480,7 @@ func (a *App) showTop() {
 
 func (a *App) frame(gtx C) {
 	paint.Fill(gtx.Ops, colBg)
+	a.footerH = 0
 	// Área raíz para atajos de teclado globales.
 	area := clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops)
 	event.Op(gtx.Ops, a)
@@ -491,17 +495,17 @@ func (a *App) frame(gtx C) {
 		a.handleNav(gtx)
 		layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(a.titleBar),
-			layout.Rigid(func(gtx C) D { return hline(gtx, colBorder) }),
+			layout.Rigid(func(gtx C) D { return hline(gtx, colBorderSoft) }),
 			layout.Flexed(1, func(gtx C) D {
 				return layout.Flex{}.Layout(gtx,
 					layout.Rigid(a.sidebar),
-					layout.Rigid(func(gtx C) D { return vline(gtx, colBorder) }),
+					layout.Rigid(func(gtx C) D { return vline(gtx, colBorderSoft) }),
 					layout.Flexed(1, func(gtx C) D {
 						return a.section().top().Layout(gtx)
 					}),
 				)
 			}),
-			layout.Rigid(func(gtx C) D { return hline(gtx, colBorder) }),
+			layout.Rigid(func(gtx C) D { return hline(gtx, colBorderSoft) }),
 			layout.Rigid(a.statusBar),
 		)
 	}
@@ -634,18 +638,18 @@ func (a *App) breadcrumbs(gtx C, s *section) D {
 
 func (a *App) paletteButton(gtx C) D {
 	return a.palBtn.Layout(gtx, func(gtx C) D {
-		bg := colElement
+		bg := colSurface
 		if a.palBtn.Hovered() {
 			bg = colHover
 		}
 		return layout.Background{}.Layout(gtx,
 			func(gtx C) D {
-				d := frame(gtx, bg, colBorder, 5)
+				d := frame(gtx, bg, colBorder, 8)
 				pointer.CursorPointer.Add(gtx.Ops)
 				return d
 			},
 			func(gtx C) D {
-				return layout.Inset{Top: 4, Bottom: 4, Left: 8, Right: 6}.Layout(gtx, func(gtx C) D {
+				return layout.Inset{Top: 5, Bottom: 5, Left: 10, Right: 7}.Layout(gtx, func(gtx C) D {
 					return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 						layout.Rigid(iconW(icSearch, 13, colPlaceholder)),
 						layout.Rigid(spacer(6, 0)),
@@ -661,15 +665,12 @@ func (a *App) paletteButton(gtx C) D {
 }
 
 func (a *App) sidebar(gtx C) D {
-	w := gtx.Dp(224)
+	w := gtx.Dp(232)
 	gtx.Constraints.Min.X, gtx.Constraints.Max.X = w, w
-	paint.FillShape(gtx.Ops, colSurface, clip.Rect{Max: image.Pt(w, gtx.Constraints.Max.Y)}.Op())
-	return layout.Inset{Top: 10, Bottom: 10, Left: 8, Right: 8}.Layout(gtx, func(gtx C) D {
+	paint.FillShape(gtx.Ops, colChrome, clip.Rect{Max: image.Pt(w, gtx.Constraints.Max.Y)}.Op())
+	return layout.Inset{Top: 14, Bottom: 12, Left: 10, Right: 10}.Layout(gtx, func(gtx C) D {
 		gtx.Constraints.Min = gtx.Constraints.Max
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx C) D {
-				return layout.Inset{Left: 8, Bottom: 4}.Layout(gtx, a.sectionTitle("Navegación"))
-			}),
 			layout.Rigid(func(gtx C) D {
 				var rows []layout.FlexChild
 				for i, s := range a.sections {
@@ -686,15 +687,15 @@ func (a *App) sidebar(gtx C) D {
 
 func (a *App) navItem(gtx C, i int, s *section) D {
 	sel := i == a.cur
-	return layout.Inset{Bottom: 1}.Layout(gtx, func(gtx C) D {
+	return layout.Inset{Bottom: 2}.Layout(gtx, func(gtx C) D {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
 		return rowClick(gtx, &s.nav, sel, func(gtx C) D {
-			return layout.Inset{Top: 6, Bottom: 6, Left: 8, Right: 8}.Layout(gtx, func(gtx C) D {
+			return layout.Inset{Top: 9, Bottom: 9, Left: 10, Right: 10}.Layout(gtx, func(gtx C) D {
 				col := colMuted
 				if sel || s.nav.Hovered() {
 					col = colText
 				}
-				ic := colPlaceholder
+				ic := colMuted
 				if sel {
 					ic = colAccent
 				}
@@ -731,14 +732,14 @@ func svcColor(s string) colorName {
 
 func (a *App) serviceCard(gtx C) D {
 	return a.svcBtn.Layout(gtx, func(gtx C) D {
-		bg := colElement
+		bg := rgb(0x141518)
 		if a.svcBtn.Hovered() {
 			bg = colHover
 		}
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
 		return layout.Background{}.Layout(gtx,
 			func(gtx C) D {
-				d := frame(gtx, bg, colBorderSoft, 6)
+				d := frame(gtx, bg, colBorderSoft, 10)
 				pointer.CursorPointer.Add(gtx.Ops)
 				return d
 			},
@@ -747,8 +748,8 @@ func (a *App) serviceCard(gtx C) D {
 					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 						layout.Rigid(func(gtx C) D {
 							return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-								layout.Rigid(func(gtx C) D { return dot(gtx, svcColor(a.svc).c(), 8) }),
-								layout.Rigid(spacer(8, 0)),
+								layout.Rigid(func(gtx C) D { return haloDot(gtx, svcColor(a.svc).c(), 8) }),
+								layout.Rigid(spacer(10, 0)),
 								layout.Rigid(a.bold("Vigilancia", sizeSmall, colText)),
 							)
 						}),
@@ -761,7 +762,7 @@ func (a *App) serviceCard(gtx C) D {
 }
 
 func (a *App) statusBar(gtx C) D {
-	h := gtx.Dp(26)
+	h := gtx.Dp(28)
 	gtx.Constraints.Min.Y, gtx.Constraints.Max.Y = h, h
 	paint.FillShape(gtx.Ops, colChrome, clip.Rect{Max: image.Pt(gtx.Constraints.Max.X, h)}.Op())
 	gtx.Constraints.Min.X = gtx.Constraints.Max.X

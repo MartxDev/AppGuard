@@ -2,13 +2,19 @@ package gui
 
 import (
 	"fmt"
+	"image"
+	"image/color"
 	"strings"
 	"time"
 
 	"gioui.org/font"
+	"gioui.org/io/pointer"
 	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/op/clip"
+	"gioui.org/op/paint"
+	"gioui.org/unit"
 	"gioui.org/widget"
-	"gioui.org/widget/material"
 
 	"appguard/internal/config"
 	"appguard/internal/core"
@@ -48,12 +54,16 @@ type runView struct {
 
 	homeBtn, targetsBtn, againBtn, svcBtn widget.Clickable
 	installing                            bool
+	page                                  widget.List
+	logBtn                                widget.Clickable
+	logOpen                               bool
 }
 
 func newRun(a *App, t config.Target, mode runMode, save bool) *runView {
 	v := &runView{a: a, t: t, mode: mode, save: save}
 	v.list.Axis = layout.Vertical
 	v.list.ScrollToEnd = true
+	v.page.Axis = layout.Vertical
 	v.start()
 	return v
 }
@@ -129,6 +139,9 @@ func (v *runView) start() {
 		return func() {
 			v.done, v.res, v.errs, v.svc = true, res, errs, svc
 			v.ended = time.Now()
+			if len(errs) > 0 || len(res.Errors) > 0 || len(res.Remaining) > 0 {
+				v.logOpen = true
+			}
 			a.refreshGlobal()
 			v.notify()
 		}
@@ -189,83 +202,398 @@ func (v *runView) Layout(gtx C) D {
 			}
 		})
 	}
-	return layout.Inset{Top: 24, Left: 28, Right: 28, Bottom: 20}.Layout(gtx, func(gtx C) D {
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(v.head),
-			layout.Rigid(gap(14)),
-			layout.Rigid(func(gtx C) D {
-				if v.done {
-					return D{}
-				}
-				return a.progressBar(gtx, 0, true)
-			}),
-			layout.Rigid(gap(10)),
-			layout.Flexed(1, v.log),
-			layout.Rigid(v.result),
-		)
-	})
+	if v.logBtn.Clicked(gtx) {
+		v.logOpen = !v.logOpen
+	}
+	items := []layout.Widget{v.head, gap(18), v.progress, gap(16)}
+	if v.mode != runUnblock {
+		items = append(items, v.stepCards, gap(16))
+	}
+	items = append(items, v.result, v.logPanel, v.buttons)
+	return a.scrollPage(gtx, &v.page, items...)
+}
+
+// Fases de la ejecución, en el orden en que las recorre el pipeline.
+type runPhase int
+
+const (
+	phPersist runPhase = iota
+	phProcs
+	phOfficial
+	phCleanup
+	phBlock
+	phCheck
+)
+
+var phaseInfo = map[runPhase][2]string{
+	phPersist:  {"Cortar persistencia", "Servicios, tareas e inicio automático"},
+	phProcs:    {"Finalizar procesos", "Se cierran aunque se relancen"},
+	phOfficial: {"Desinstalador oficial", "En modo silencioso"},
+	phCleanup:  {"Limpieza forzada", "Carpetas, registro, firewall"},
+	phBlock:    {"Bloquear", "Que no vuelva a abrirse"},
+	phCheck:    {"Comprobación", "Que no quede nada"},
+}
+
+// cleanMsg quita la etiqueta "[Nombre] " y las marcas de resultado; dice si
+// el paso salió bien (o se simuló) o falló.
+func cleanMsg(msg string) (string, bool, bool) {
+	if i := strings.Index(msg, "] "); strings.HasPrefix(msg, "[") && i > 0 && !strings.HasPrefix(msg, "[SIMULACIÓN]") {
+		msg = msg[i+2:]
+	}
+	ok, bad := false, false
+	switch {
+	case strings.HasPrefix(msg, "✓ "):
+		ok, msg = true, strings.TrimPrefix(msg, "✓ ")
+	case strings.HasPrefix(msg, "✗ "):
+		bad, msg = true, strings.TrimPrefix(msg, "✗ ")
+	case strings.HasPrefix(msg, "[SIMULACIÓN] "):
+		ok, msg = true, strings.TrimPrefix(msg, "[SIMULACIÓN] ")
+	}
+	return msg, ok, bad
+}
+
+// phaseOf clasifica un paso del registro (-1 si no es de ninguna fase).
+func phaseOf(msg string) runPhase {
+	m, _, _ := cleanMsg(msg)
+	has := func(ss ...string) bool {
+		for _, s := range ss {
+			if strings.Contains(m, s) {
+				return true
+			}
+		}
+		return false
+	}
+	switch {
+	case strings.HasPrefix(m, "terminado"), strings.HasPrefix(m, "simulación terminada"):
+		return phCheck
+	case strings.HasPrefix(m, "detener y deshabilitar el servicio"), strings.HasPrefix(m, "deshabilitar la tarea"), strings.HasPrefix(m, "quitar el inicio automático"):
+		return phPersist
+	case has("desinstalador oficial"):
+		return phOfficial
+	case has("bloquear la ejecución", "bloquear la carpeta", "bloqueo de carpeta"):
+		return phBlock
+	case has("eliminar el servicio", "eliminar la tarea", "paquete de la Store", "reaprovisione", "firewall", "borrar", "copia de seguridad del registro", "elementos en uso"):
+		return phCleanup
+	case has("finaliz", "no hay procesos", "enumerar procesos"):
+		return phProcs
+	}
+	return -1
+}
+
+// phases son las fases que recorre esta ejecución.
+func (v *runView) phases() []runPhase {
+	t := v.t
+	var ps []runPhase
+	if t.Action.Removes() || t.CutPersistence {
+		ps = append(ps, phPersist)
+	}
+	ps = append(ps, phProcs)
+	if t.Action.Removes() {
+		ps = append(ps, phOfficial, phCleanup)
+	}
+	if t.BlockIFEO || (t.Tombstone && t.Action.Removes()) {
+		ps = append(ps, phBlock)
+	}
+	return append(ps, phCheck)
+}
+
+type phaseStat struct {
+	ok, bad, lines int
+}
+
+// phaseStats cuenta los pasos de cada fase y devuelve la más avanzada vista.
+func (v *runView) phaseStats() (map[runPhase]*phaseStat, runPhase) {
+	st := map[runPhase]*phaseStat{}
+	cur := runPhase(-1)
+	for _, l := range v.lines {
+		ph := phaseOf(l.msg)
+		if ph < 0 {
+			continue
+		}
+		s := st[ph]
+		if s == nil {
+			s = &phaseStat{}
+			st[ph] = s
+		}
+		_, ok, bad := cleanMsg(l.msg)
+		s.lines++
+		if ok {
+			s.ok++
+		}
+		if bad || (l.lv >= logx.Warn && ph != phCheck) {
+			s.bad++
+		}
+		if ph > cur {
+			cur = ph
+		}
+	}
+	return st, cur
+}
+
+// outcome resume cómo va o cómo ha terminado: color, etiqueta e icono.
+func (v *runView) outcome() (color.NRGBA, string, iconName) {
+	r := v.res
+	switch {
+	case !v.done:
+		return colAccent, "En curso", icClock
+	case len(v.errs) > 0 || len(r.Errors) > 0:
+		return colError, "Con errores", icAlert
+	case len(r.Remaining) > 0:
+		return colWarning, "Quedan restos", icAlert
+	case len(r.Pending) > 0:
+		return colWarning, "Reinicio pendiente", icRefresh
+	case v.mode == runDry:
+		return colInfo, "Sin cambios", icEye
+	case v.mode == runUnblock:
+		return colSuccess, "Desbloqueada", icCheck
+	}
+	return colSuccess, "Sin rastros", icCheck
+}
+
+// stepIndex es la posición (0…) de la fase más avanzada vista.
+func (v *runView) stepIndex() int {
+	_, cur := v.phaseStats()
+	k := 0
+	for i, p := range v.phases() {
+		if p <= cur {
+			k = i
+		}
+	}
+	return k
 }
 
 func (v *runView) head(gtx C) D {
 	a := v.a
 	var title string
-	switch v.mode {
-	case runDry:
-		title = "Simulación: " + v.t.DisplayName
-	case runUnblock:
+	switch {
+	case v.mode == runDry && v.done:
+		title = "Simulación de " + v.t.DisplayName
+	case v.mode == runDry:
+		title = "Simulando " + v.t.DisplayName
+	case v.mode == runUnblock && v.done:
+		title = v.t.DisplayName + ", desbloqueada"
+	case v.mode == runUnblock:
 		title = "Desbloqueando " + v.t.DisplayName
-	case runUninstall:
+	case v.mode == runUninstall && v.done:
+		title = v.t.DisplayName + ", desinstalado"
+	case v.mode == runUninstall:
 		title = "Desinstalando " + v.t.DisplayName
+	case v.done:
+		title = "Aplicado a " + v.t.DisplayName
 	default:
 		title = "Aplicando a " + v.t.DisplayName
 	}
+	col, chip, ic := v.outcome()
+	sub := v.t.Action.Label()
+	switch {
+	case v.done:
+		sub += fmt.Sprintf(" · %d pasos en %s", len(v.lines), v.ended.Sub(v.started).Round(100*time.Millisecond))
+	case v.mode == runUnblock:
+		sub += " · trabajando…"
+	default:
+		sub += fmt.Sprintf(" · paso %d de %d · no cierres AppGuard", v.stepIndex()+1, len(v.phases()))
+	}
 	return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 		layout.Rigid(func(gtx C) D {
-			switch {
-			case !v.done:
-				return a.spinner(gtx, 22, colAccent)
-			case len(v.errs) > 0 || len(v.res.Errors) > 0:
-				return drawIcon(gtx, icAlert, 22, colError)
-			case len(v.res.Remaining) > 0 || len(v.res.Pending) > 0:
-				return drawIcon(gtx, icAlert, 22, colWarning)
-			}
-			return drawIcon(gtx, icCheck, 22, colSuccess)
+			d := a.monogram(gtx, v.t.DisplayName, 56)
+			b := gtx.Dp(26)
+			x, y := d.Size.X-b+gtx.Dp(7), d.Size.Y-b+gtx.Dp(7)
+			paint.FillShape(gtx.Ops, colBg, clip.Ellipse{Min: image.Pt(x, y), Max: image.Pt(x+b, y+b)}.Op(gtx.Ops))
+			in := gtx.Dp(3)
+			paint.FillShape(gtx.Ops, col, clip.Ellipse{Min: image.Pt(x+in, y+in), Max: image.Pt(x+b-in, y+b-in)}.Op(gtx.Ops))
+			isz := gtx.Dp(12)
+			off := op.Offset(image.Pt(x+(b-isz)/2, y+(b-isz)/2)).Push(gtx.Ops)
+			drawIconWidth(gtx, ic, 12, colChrome, 3.2)
+			off.Pop()
+			return D{Size: image.Pt(d.Size.X+gtx.Dp(7), d.Size.Y+gtx.Dp(7))}
 		}),
-		layout.Rigid(spacer(12, 0)),
+		layout.Rigid(spacer(16, 0)),
 		layout.Flexed(1, func(gtx C) D {
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 				layout.Rigid(func(gtx C) D {
-					return a.text(gtx, textStyle{size: sizeH2, color: colText, weight: font.SemiBold, lines: 1}, title)
+					return a.text(gtx, textStyle{size: sizeH1, color: colText, weight: font.Bold, lines: 1}, title)
 				}),
-				layout.Rigid(func(gtx C) D {
-					s := v.t.Action.Label()
-					if v.done {
-						s += fmt.Sprintf(" · %d pasos en %s", len(v.lines), v.ended.Sub(v.started).Round(100*time.Millisecond))
-					} else {
-						s += " · trabajando…"
-					}
-					return a.label(s, sizeSmall, colMuted)(gtx)
-				}),
+				layout.Rigid(gap(2)),
+				layout.Rigid(a.label(sub, sizeSmall, colMuted)),
 			)
+		}),
+		layout.Rigid(spacer(12, 0)),
+		layout.Rigid(func(gtx C) D {
+			if !v.done {
+				return a.spinner(gtx, 20, colAccent)
+			}
+			return a.chip(gtx, chip, col)
 		}),
 	)
 }
 
-func (v *runView) log(gtx C) D {
+func (v *runView) progress(gtx C) D {
+	col, _, _ := v.outcome()
+	switch {
+	case v.done:
+		return progressBarCol(gtx, 1, false, col)
+	case v.mode == runUnblock:
+		return progressBarCol(gtx, 0, true, colAccent)
+	}
+	return progressBarCol(gtx, (float32(v.stepIndex())+0.5)/float32(len(v.phases())), false, colAccent)
+}
+
+func (v *runView) stepCards(gtx C) D {
 	a := v.a
-	return layout.Background{}.Layout(gtx,
-		func(gtx C) D { return frame(gtx, colLog, colBorderSoft, 8) },
-		func(gtx C) D {
-			gtx.Constraints.Min = gtx.Constraints.Max
-			return layout.UniformInset(10).Layout(gtx, func(gtx C) D {
-				if len(v.lines) == 0 {
-					return a.label("Preparando…", sizeSmall, colPlaceholder)(gtx)
-				}
-				return material.List(a.th, &v.list).Layout(gtx, len(v.lines), func(gtx C, i int) D {
-					return v.line(gtx, v.lines[i])
+	ps := v.phases()
+	stats, cur := v.phaseStats()
+	k := v.stepIndex()
+	var ws []layout.Widget
+	for i, ph := range ps {
+		i, ph := i, ph
+		st := stats[ph]
+		if st == nil {
+			st = &phaseStat{}
+		}
+		done := v.done || i < k
+		running := !done && i == k
+		state := "Pendiente"
+		stateCol, dotBg, dotFg := colPlaceholder, color.NRGBA{}, colPlaceholder
+		bg, border := colSurface, colBorder
+		switch {
+		case done && st.bad > 0:
+			state, stateCol, dotBg, dotFg = "Con avisos", colWarning, colWarning, colChrome
+		case done:
+			state, stateCol, dotBg, dotFg = "Hecho", colSuccess, colSuccess, colChrome
+		case running:
+			state, stateCol, dotBg, dotFg = "En curso", colAccentText, alpha(colAccent, 0x30), colAccentText
+			bg, border = alpha(colAccent, 0x14), colAccent
+		}
+		title, detail := phaseInfo[ph][0], phaseInfo[ph][1]
+		switch {
+		case ph == phCheck && v.done:
+			_, detail, _ = v.outcome()
+		case done && st.lines == 0:
+			detail = "Nada que hacer"
+		case (done || running) && st.lines > 0:
+			n := st.ok
+			if n == 0 {
+				n = st.lines
+			}
+			detail = plural(n, "acción", "acciones")
+			if v.mode == runDry {
+				detail = plural(n, "acción prevista", "acciones previstas")
+			}
+			if st.bad > 0 {
+				detail += fmt.Sprintf(" · %d con aviso", st.bad)
+			}
+		}
+		_ = cur
+		ws = append(ws, func(gtx C) D {
+			return layout.Background{}.Layout(gtx,
+				func(gtx C) D { return frame(gtx, bg, border, 12) },
+				func(gtx C) D {
+					return layout.UniformInset(14).Layout(gtx, func(gtx C) D {
+						gtx.Constraints.Min.X = gtx.Constraints.Max.X
+						return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+							layout.Rigid(func(gtx C) D {
+								return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+									layout.Rigid(func(gtx C) D {
+										sz := gtx.Dp(24)
+										r := image.Rect(0, 0, sz, sz)
+										if dotBg.A > 0 {
+											paint.FillShape(gtx.Ops, dotBg, clip.Ellipse(r).Op(gtx.Ops))
+										} else {
+											paint.FillShape(gtx.Ops, colBorderStrong, clip.Stroke{Path: clip.Ellipse(r).Path(gtx.Ops), Width: float32(max(1, gtx.Dp(1)))}.Op())
+										}
+										if done {
+											isz := gtx.Dp(12)
+											ic := icCheck
+											if st.bad > 0 {
+												ic = icShieldBang
+											}
+											off := op.Offset(image.Pt((sz-isz)/2, (sz-isz)/2)).Push(gtx.Ops)
+											drawIconWidth(gtx, ic, 12, dotFg, 3.4)
+											off.Pop()
+										} else {
+											lg := gtx
+											lg.Constraints = layout.Exact(image.Pt(sz, sz))
+											layout.Center.Layout(lg, func(gtx C) D {
+												return a.text(gtx, textStyle{size: sizeSmall, color: dotFg, weight: font.Bold, lines: 1}, fmt.Sprint(i+1))
+											})
+										}
+										return D{Size: image.Pt(sz, sz)}
+									}),
+									layout.Rigid(spacer(8, 0)),
+									layout.Rigid(func(gtx C) D {
+										return a.text(gtx, textStyle{size: sizeXS, color: stateCol, weight: font.SemiBold, lines: 1}, upper(state))
+									}),
+								)
+							}),
+							layout.Rigid(gap(10)),
+							layout.Rigid(func(gtx C) D {
+								return a.text(gtx, textStyle{size: sizeBody, color: colText, weight: font.SemiBold, lines: 1}, title)
+							}),
+							layout.Rigid(gap(2)),
+							layout.Rigid(func(gtx C) D {
+								return a.text(gtx, textStyle{size: sizeSmall, color: colMuted, lines: 1}, detail)
+							}),
+						)
+					})
 				})
-			})
 		})
+	}
+	return grid(gtx, columns(gtx, 140, len(ws)), 10, 10, ws...)
+}
+
+// logPanel es el registro detallado, plegado salvo que haya algo que revisar.
+func (v *runView) logPanel(gtx C) D {
+	a := v.a
+	open := v.logOpen
+	return layout.Inset{Top: 16}.Layout(gtx, func(gtx C) D {
+		return layout.Background{}.Layout(gtx,
+			func(gtx C) D { return frame(gtx, colLog, colBorder, 12) },
+			func(gtx C) D {
+				gtx.Constraints.Min.X = gtx.Constraints.Max.X
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+					layout.Rigid(func(gtx C) D {
+						return v.logBtn.Layout(gtx, func(gtx C) D {
+							gtx.Constraints.Min.X = gtx.Constraints.Max.X
+							pointer.CursorPointer.Add(gtx.Ops)
+							return layout.Inset{Top: 12, Bottom: 12, Left: 16, Right: 16}.Layout(gtx, func(gtx C) D {
+								chev := icChevR
+								if open {
+									chev = icChevD
+								}
+								last := ""
+								if n := len(v.lines); n > 0 && !open {
+									_, _, last = lineStyle(v.lines[n-1])
+								}
+								return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+									layout.Rigid(iconW(chev, 14, colPlaceholder)),
+									layout.Rigid(spacer(10, 0)),
+									layout.Rigid(a.bold("Registro detallado", sizeBody, colText)),
+									layout.Rigid(spacer(14, 0)),
+									layout.Flexed(1, func(gtx C) D {
+										return a.text(gtx, textStyle{size: sizeSmall, color: colPlaceholder, mono: true, lines: 1}, last)
+									}),
+									layout.Rigid(spacer(12, 0)),
+									layout.Rigid(a.label(plural(len(v.lines), "línea", "líneas"), sizeSmall, colPlaceholder)),
+								)
+							})
+						})
+					}),
+					layout.Rigid(func(gtx C) D {
+						if !open {
+							return D{}
+						}
+						var rows []layout.FlexChild
+						for _, l := range v.lines {
+							l := l
+							rows = append(rows, layout.Rigid(func(gtx C) D { return v.line(gtx, l) }))
+						}
+						return layout.Inset{Left: 16, Right: 16, Bottom: 12}.Layout(gtx, func(gtx C) D {
+							return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
+						})
+					}),
+				)
+			})
+	})
 }
 
 // lineStyle elige icono y color según el contenido del paso.
@@ -313,89 +641,137 @@ func (v *runView) result(gtx C) D {
 		return D{}
 	}
 	r := v.res
-	var callout layout.Widget
-	switch {
-	case v.mode == runDry:
-		callout = func(gtx C) D {
-			return a.callout(gtx, colInfo, icEye, "Simulación terminada", "Esto es exactamente lo que se haría. No se ha cambiado nada.")
+	var items []layout.FlexChild
+	add := func(w layout.Widget) {
+		top := unit.Dp(8)
+		if len(items) == 0 {
+			top = 0
 		}
-	case v.mode == runUnblock:
+		items = append(items, layout.Rigid(func(gtx C) D { return layout.Inset{Top: top}.Layout(gtx, w) }))
+	}
+	switch v.mode {
+	case runDry:
+		add(func(gtx C) D {
+			return a.callout(gtx, colAccent, icEye, "Simulación terminada", "Esto es exactamente lo que se haría. No se ha cambiado nada.")
+		})
+	case runUnblock:
 		if len(v.errs) == 0 {
-			callout = func(gtx C) D {
+			add(func(gtx C) D {
 				return a.callout(gtx, colSuccess, icUnlock, "Desbloqueada", "Se han quitado los bloqueos y ya no se vigila. Puedes volver a instalarla si quieres.")
-			}
+			})
 		}
 	default:
-		sum := fmt.Sprintf("%s finalizados · %s borrados", plural(len(r.Killed), "proceso", "procesos"), plural(len(r.Removed), "elemento", "elementos"))
-		if r.Freed > 0 {
-			sum += " · " + inventory.HumanSize(r.Freed) + " liberados"
+		col, _, ic := v.outcome()
+		title := "Hecho: no quedan rastros"
+		if v.mode == runUninstall {
+			title = v.t.DisplayName + " se ha eliminado por completo"
 		}
-		if len(r.Pending) > 0 {
-			sum += fmt.Sprintf(" · %d pendientes de reinicio", len(r.Pending))
-		}
-		sum += "\nEl informe queda en Actividad → Informes."
 		switch {
 		case len(r.Remaining) > 0:
-			callout = func(gtx C) D {
-				return a.callout(gtx, colWarning, icAlert, "Quedan restos", sum+"\nQuedan: "+strings.Join(r.Remaining, "; "))
-			}
+			title = "Quedan restos"
 		case len(r.Errors) > 0:
-			callout = func(gtx C) D { return a.callout(gtx, colWarning, icAlert, "Terminado con avisos", sum) }
-		default:
-			title := "Hecho: no quedan rastros"
-			if v.mode == runUninstall {
-				title = v.t.DisplayName + " se ha eliminado por completo"
-			}
-			if len(r.Pending) > 0 {
-				title = "Hecho: reinicia para terminar"
-				sum += "\nAlgunos archivos estaban en uso y se borrarán al reiniciar el equipo."
-			}
-			callout = func(gtx C) D { return a.callout(gtx, colSuccess, icCheck, title, sum) }
+			title = "Terminado con avisos"
+		case len(r.Pending) > 0:
+			title = "Hecho: reinicia para terminar"
 		}
-	}
-	var items []layout.FlexChild
-	if callout != nil {
-		items = append(items, layout.Rigid(func(gtx C) D { return layout.Inset{Top: 12}.Layout(gtx, callout) }))
+		note := "El informe queda en Actividad → Informes."
+		if len(r.Pending) > 0 {
+			note = "Algunos archivos estaban en uso y se borrarán al reiniciar el equipo. " + note
+		}
+		if len(r.Remaining) > 0 {
+			note = "Quedan: " + strings.Join(r.Remaining, "; ") + "\n" + note
+		}
+		freed, freedCol := "—", colText
+		if r.Freed > 0 {
+			freed, freedCol = inventory.HumanSize(r.Freed), colSuccess
+		}
+		metric := func(value, label string, c color.NRGBA) layout.Widget {
+			return func(gtx C) D {
+				return panel(gtx, alpha(colBg, 0xb0), colBorder, 10, 12, func(gtx C) D {
+					gtx.Constraints.Min.X = gtx.Constraints.Max.X
+					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+						layout.Rigid(func(gtx C) D {
+							return a.text(gtx, textStyle{size: unit.Sp(22), color: c, weight: font.Bold, lines: 1}, value)
+						}),
+						layout.Rigid(a.label(label, sizeSmall, colMuted)),
+					)
+				})
+			}
+		}
+		add(func(gtx C) D {
+			gtx.Constraints.Min.X = gtx.Constraints.Max.X
+			return tintedPanel(gtx, col, 14, 20, func(gtx C) D {
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+					layout.Rigid(func(gtx C) D {
+						return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+							layout.Rigid(iconW(ic, 20, col)),
+							layout.Rigid(spacer(10, 0)),
+							layout.Flexed(1, a.bold(title, sizeLarge, colText)),
+						)
+					}),
+					layout.Rigid(gap(16)),
+					layout.Rigid(func(gtx C) D {
+						return grid(gtx, columns(gtx, 140, 4), 10, 10,
+							metric(freed, "liberados", freedCol),
+							metric(fmt.Sprint(len(r.Killed)), "procesos finalizados", colText),
+							metric(fmt.Sprint(len(r.Removed)), "elementos borrados", colText),
+							metric(fmt.Sprint(len(r.Pending)), "pendientes de reinicio", colText),
+						)
+					}),
+					layout.Rigid(gap(14)),
+					layout.Rigid(a.para(note, sizeSmall, colMuted)),
+				)
+			})
+		})
 	}
 	for _, e := range v.errs {
 		e := e
-		items = append(items, layout.Rigid(func(gtx C) D {
-			return layout.Inset{Top: 8}.Layout(gtx, func(gtx C) D { return a.callout(gtx, colError, icX, "", e) })
-		}))
+		add(func(gtx C) D { return a.callout(gtx, colError, icX, "", e) })
 	}
 	if v.mode == runApply && v.svc == "no instalado" {
-		items = append(items, layout.Rigid(func(gtx C) D {
-			return layout.Inset{Top: 8}.Layout(gtx, func(gtx C) D {
-				return a.callout(gtx, colWarning, icPower, "El servicio no está instalado",
-					"Sin él, esta app no se vigila en segundo plano. Instálalo para que AppGuard actúe en cuanto reaparezca.")
-			})
-		}))
+		add(func(gtx C) D {
+			return a.callout(gtx, colWarning, icPower, "El servicio no está instalado",
+				"Sin él, esta app no se vigila en segundo plano. Instálalo para que AppGuard actúe en cuanto reaparezca.")
+		})
 	}
-	items = append(items, layout.Rigid(func(gtx C) D {
-		return layout.Inset{Top: 14}.Layout(gtx, func(gtx C) D {
-			var bs []layout.FlexChild
-			if v.mode == runApply && v.svc == "no instalado" {
-				bs = append(bs, layout.Rigid(func(gtx C) D {
-					if v.installing {
-						return a.spinner(gtx, 18, colAccent)
-					}
-					return a.button(gtx, &v.svcBtn, "Instalar el servicio", btnOpts{kind: btnPrimary, icon: icPower})
-				}), layout.Rigid(spacer(8, 0)))
-			}
-			if v.mode == runUninstall {
-				bs = append(bs, layout.Rigid(func(gtx C) D {
-					return a.button(gtx, &v.againBtn, "Desinstalar otro programa", btnOpts{kind: btnPrimary, icon: icTrash})
-				}))
-			} else if v.mode != runDry {
-				bs = append(bs, layout.Rigid(func(gtx C) D {
-					return a.button(gtx, &v.targetsBtn, "Ver apps vigiladas", btnOpts{icon: icShield})
-				}))
-			}
-			bs = append(bs, layout.Rigid(spacer(8, 0)), layout.Rigid(func(gtx C) D {
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, items...)
+}
+
+func (v *runView) buttons(gtx C) D {
+	a := v.a
+	if !v.done {
+		return layout.Inset{Top: 16}.Layout(gtx, func(gtx C) D {
+			return a.button(gtx, &v.homeBtn, "Trabajando… no cierres AppGuard", btnOpts{disabled: true})
+		})
+	}
+	return layout.Inset{Top: 16}.Layout(gtx, func(gtx C) D {
+		var bs []layout.FlexChild
+		if v.mode == runApply && v.svc == "no instalado" {
+			bs = append(bs, layout.Rigid(func(gtx C) D {
+				if v.installing {
+					return a.spinner(gtx, 18, colAccent)
+				}
+				return a.button(gtx, &v.svcBtn, "Instalar el servicio", btnOpts{kind: btnPrimary, icon: icPower})
+			}), layout.Rigid(spacer(8, 0)))
+		}
+		switch {
+		case v.mode == runUninstall:
+			bs = append(bs, layout.Rigid(func(gtx C) D {
+				return a.button(gtx, &v.homeBtn, "Volver al inicio", btnOpts{kind: btnPrimary, icon: icHome})
+			}), layout.Rigid(spacer(8, 0)), layout.Rigid(func(gtx C) D {
+				return a.button(gtx, &v.againBtn, "Desinstalar otro programa", btnOpts{icon: icTrash})
+			}))
+		case v.mode != runDry:
+			bs = append(bs, layout.Rigid(func(gtx C) D {
+				return a.button(gtx, &v.targetsBtn, "Ver apps vigiladas", btnOpts{icon: icShield})
+			}), layout.Rigid(spacer(8, 0)), layout.Rigid(func(gtx C) D {
 				return a.button(gtx, &v.homeBtn, "Volver al inicio", btnOpts{kind: btnGhost, icon: icHome})
 			}))
-			return layout.Flex{}.Layout(gtx, bs...)
-		})
-	}))
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, items...)
+		default:
+			bs = append(bs, layout.Rigid(func(gtx C) D {
+				return a.button(gtx, &v.homeBtn, "Volver al inicio", btnOpts{kind: btnGhost, icon: icHome})
+			}))
+		}
+		return layout.Flex{}.Layout(gtx, bs...)
+	})
 }

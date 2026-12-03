@@ -119,7 +119,7 @@ type segItem struct {
 // segmented es un selector de pestañas compacto.
 func (a *App) segmented(gtx C, sel int, items []segItem) D {
 	return layout.Background{}.Layout(gtx,
-		func(gtx C) D { return frame(gtx, colElement, colBorderSoft, 6) },
+		func(gtx C) D { return frame(gtx, colBg, colBorder, 8) },
 		func(gtx C) D {
 			return layout.UniformInset(3).Layout(gtx, func(gtx C) D {
 				var cs []layout.FlexChild
@@ -136,7 +136,7 @@ func (a *App) segmented(gtx C, sel int, items []segItem) D {
 								func(gtx C) D {
 									sz := gtx.Constraints.Min
 									if on {
-										fillRect(gtx, colSelected, image.Rectangle{Max: sz}, gtx.Dp(4))
+										fillRect(gtx, colBorder, image.Rectangle{Max: sz}, gtx.Dp(6))
 									}
 									pointer.CursorPointer.Add(gtx.Ops)
 									return D{Size: sz}
@@ -166,7 +166,7 @@ func (a *App) segmented(gtx C, sel int, items []segItem) D {
 // listFrame enmarca una lista desplazable.
 func listFrame(gtx C, w layout.Widget) D {
 	return layout.Background{}.Layout(gtx,
-		func(gtx C) D { return frame(gtx, colSurface, colBorderSoft, 8) },
+		func(gtx C) D { return frame(gtx, colSurface, colBorder, 12) },
 		func(gtx C) D { return layout.UniformInset(4).Layout(gtx, w) })
 }
 
@@ -962,7 +962,7 @@ func (f *ruleForm) previewPane(gtx C, r config.ProcessRule) D {
 					case f.perr != "":
 						return a.callout(gtx, colError, icBan, "Regla rechazada por seguridad", f.perr)
 					case len(f.preview) == 0 && !f.checking:
-						return a.callout(gtx, colInfo, icInfo, "Ningún proceso coincide ahora", "La regla es válida: AppGuard la aplicará cuando aparezca un proceso que cumpla el patrón.")
+						return a.callout(gtx, colAccent, icInfo, "Ningún proceso coincide ahora", "La regla es válida: AppGuard la aplicará cuando aparezca un proceso que cumpla el patrón.")
 					}
 					var rows []layout.FlexChild
 					for _, g := range f.preview {

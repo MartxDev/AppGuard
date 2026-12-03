@@ -267,7 +267,7 @@ func (v *settingsView) notifyCard(gtx C) D {
 			})
 		}
 	}
-	return panel(gtx, colSurface, colBorderSoft, 8, 16, rowsWithLines(
+	return panel(gtx, colSurface, colBorder, 12, 16, rowsWithLines(
 		func(gtx C) D {
 			return a.settingRow(gtx, "Avisarme cuando AppGuard bloquee una app",
 				"Notificaciones de Windows cuando el servicio actúa. AppGuard sigue protegiendo aunque las desactives.",
@@ -302,7 +302,7 @@ func (v *settingsView) serviceCard(gtx C) D {
 	installed := a.svc != "no instalado"
 	running := a.svc == "en ejecución"
 	busy := v.svcBusy != ""
-	return panel(gtx, colSurface, colBorderSoft, 8, 16, func(gtx C) D {
+	return panel(gtx, colSurface, colBorder, 12, 16, func(gtx C) D {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx C) D {
 				return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
@@ -429,7 +429,7 @@ func (v *settingsView) importConfig() {
 func (v *settingsView) safetyCard(gtx C) D {
 	a := v.a
 	busy := v.exporting
-	return panel(gtx, colSurface, colBorderSoft, 8, 16, rowsWithLines(
+	return panel(gtx, colSurface, colBorder, 12, 16, rowsWithLines(
 		func(gtx C) D {
 			return a.settingRow(gtx, "Punto de restauración antes de desinstalar",
 				"Antes de desinstalar a fondo desde AppGuard, crea un punto de restauración de Windows (si la Protección del sistema está activada; Windows permite uno cada 24 horas).",
@@ -475,7 +475,7 @@ func (v *settingsView) tuningCard(gtx C) D {
 		}
 	}
 	secs := func(ms int) string { return strings.Replace(fmt.Sprintf("%.1f s", float64(ms)/1000), ".", ",", 1) }
-	return panel(gtx, colSurface, colBorderSoft, 8, 16, rowsWithLines(
+	return panel(gtx, colSurface, colBorder, 12, 16, rowsWithLines(
 		kv("Procesos nuevos", "al instante (avisos del kernel, ETW)"),
 		kv("Respaldo del sondeo", "cada 30 s"),
 		kv("Si ETW no está disponible", "cada "+secs(c.PollIntervalMs)+fmt.Sprintf("; %d ms tras detectar", c.AggressiveIntervalMs)),
@@ -495,7 +495,7 @@ func (v *settingsView) installCard(gtx C) D {
 	if !s.Installed {
 		where = "No instalado (se está ejecutando como portable)"
 	}
-	return panel(gtx, colSurface, colBorderSoft, 8, 16, rowsWithLines(
+	return panel(gtx, colSurface, colBorder, 12, 16, rowsWithLines(
 		func(gtx C) D {
 			return a.settingRow(gtx, "Versión instalada", ver, func(gtx C) D { return D{} })
 		},
