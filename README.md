@@ -151,8 +151,9 @@ appguard setup [--quiet] [--no-desktop] [--no-tray] [--update]
 appguard uninstall-app [--quiet] [--keep-data]
                                  Desinstala AppGuard por completo.
 appguard tray                    Icono de la bandeja y avisos (se inicia con la sesión).
-appguard update [--check]        Busca la última versión en GitHub y la instala
-                                 (--check solo comprueba).
+appguard update [--check] [--pre]
+                                 Busca la última versión en GitHub y la instala
+                                 (--check solo comprueba; --pre incluye preliminares).
 appguard install                 Instala o actualiza el servicio y lo inicia.
 appguard uninstall [--purge]     Quita el servicio; --purge también quita bloqueos y datos.
 appguard start | stop | status   Controla el servicio.

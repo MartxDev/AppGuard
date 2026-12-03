@@ -224,6 +224,12 @@ func (updaterAdapter) Install(prerelease bool, progress func(done, total int64),
 func updateCmd(args []string) int {
 	ctx := context.Background()
 	c := update.NewClient()
+	if cfg, err := config.Load(config.ConfigPath()); err == nil {
+		c.Prerelease = cfg.UpdatePrefs().Prerelease
+	}
+	if hasFlag(args, "--pre") {
+		c.Prerelease = true
+	}
 	fmt.Printf("Versión actual: %s · buscando en github.com/%s…\n", version, c.Repo)
 	st, rel, err := c.Check(ctx, config.UpdateStatusPath())
 	if err != nil {

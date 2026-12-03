@@ -16,9 +16,10 @@ import (
 	"time"
 )
 
-// ErrNoRelease: el repositorio no tiene versiones publicadas (o es privado:
-// GitHub responde igual, 404, sin autenticación).
-var ErrNoRelease = errors.New("no hay ninguna versión publicada en GitHub (o el repositorio es privado)")
+// ErrNoRelease: el repositorio no tiene versiones publicadas que cuenten
+// (sin preliminares, solo las estables), o no es público: GitHub responde
+// igual, 404, sin autenticación.
+var ErrNoRelease = errors.New("no hay ninguna versión publicada en GitHub")
 
 const (
 	maxAPIBody  = 2 << 20   // respuesta de la API
