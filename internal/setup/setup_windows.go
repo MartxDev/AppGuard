@@ -352,19 +352,62 @@ var (
 	errNoShell                  = errors.New("no se encontró el Explorador de la sesión")
 )
 
-// StartTrayForUser lanza el agente de la bandeja SIN privilegios en la sesión
-// actual, con el token del Explorador del usuario (desde un proceso elevado,
-// un lanzamiento normal heredaría la elevación).
+// StartTrayForUser lanza el agente de la bandeja SIN privilegios, con el
+// token del Explorador de cada usuario (desde un proceso elevado, un
+// lanzamiento normal heredaría la elevación). Se lanza en todas las sesiones
+// con escritorio: la actualización automática la hace el servicio desde la
+// sesión 0, que no tiene Explorador, y antes cierra los agentes de todas las
+// sesiones. Si un usuario ya tiene el agente abierto, el nuevo se cierra solo.
 func StartTrayForUser(exe string) error {
 	if !winutil.IsElevated() {
 		return exec.Command(exe, "tray").Start()
 	}
-	h, err := startAsShellUser(exe, "tray")
+	shells, err := shellsBySession()
 	if err != nil {
 		return err
 	}
-	windows.CloseHandle(h)
+	if len(shells) == 0 {
+		return errNoShell
+	}
+	var firstErr error
+	started := 0
+	for _, pid := range shells {
+		h, err := startWithShellToken(pid, exe, "tray")
+		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		windows.CloseHandle(h)
+		started++
+	}
+	if started == 0 {
+		return firstErr
+	}
 	return nil
+}
+
+// shellsBySession devuelve un Explorador por cada sesión de usuario (la 0 es
+// la de los servicios y nunca tiene escritorio).
+func shellsBySession() (map[uint32]uint32, error) {
+	all, err := proc.Snapshot()
+	if err != nil {
+		return nil, err
+	}
+	out := map[uint32]uint32{}
+	for _, p := range all {
+		if !strings.EqualFold(p.Name, "explorer.exe") {
+			continue
+		}
+		var s uint32
+		if windows.ProcessIdToSessionId(p.PID, &s) == nil && s != 0 {
+			if _, ok := out[s]; !ok {
+				out[s] = p.PID
+			}
+		}
+	}
+	return out, nil
 }
 
 // RunAsShellUser ejecuta "exe args" como el usuario de la sesión, sin
@@ -431,6 +474,12 @@ func startAsShellUser(exe, args string) (windows.Handle, error) {
 	if shell == 0 {
 		return 0, errNoShell
 	}
+	return startWithShellToken(shell, exe, args)
+}
+
+// startWithShellToken lanza "exe args" con el token del Explorador shell, en
+// su sesión y su escritorio.
+func startWithShellToken(shell uint32, exe, args string) (windows.Handle, error) {
 	hp, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, shell)
 	if err != nil {
 		return 0, err
@@ -450,14 +499,21 @@ func startAsShellUser(exe, args string) (windows.Handle, error) {
 	app, _ := syscall.UTF16PtrFromString(exe)
 	cmd, _ := syscall.UTF16PtrFromString(`"` + exe + `" ` + args)
 	dir, _ := syscall.UTF16PtrFromString(wpath.Dir(exe))
-	si := windows.StartupInfo{}
+	desk, _ := syscall.UTF16PtrFromString(`winsta0\default`)
+	si := windows.StartupInfo{Desktop: desk}
 	si.Cb = uint32(unsafe.Sizeof(si))
 	var pi windows.ProcessInformation
 	r, _, err := procCreateProcessWithTokenW.Call(uintptr(dup), 0,
 		uintptr(unsafe.Pointer(app)), uintptr(unsafe.Pointer(cmd)), 0, 0,
 		uintptr(unsafe.Pointer(dir)), uintptr(unsafe.Pointer(&si)), uintptr(unsafe.Pointer(&pi)))
 	if r == 0 {
-		return 0, fmt.Errorf("CreateProcessWithTokenW: %w", err)
+		// CreateProcessWithTokenW depende del servicio "Inicio de sesión
+		// secundario"; el servicio de AppGuard (LocalSystem) puede usar
+		// CreateProcessAsUser en su lugar.
+		_ = winutil.EnablePrivileges("SeAssignPrimaryTokenPrivilege", "SeIncreaseQuotaPrivilege")
+		if e2 := windows.CreateProcessAsUser(dup, app, cmd, nil, nil, false, 0, nil, dir, &si, &pi); e2 != nil {
+			return 0, fmt.Errorf("CreateProcessWithTokenW: %w; CreateProcessAsUser: %v", err, e2)
+		}
 	}
 	windows.CloseHandle(pi.Thread)
 	return pi.Process, nil
