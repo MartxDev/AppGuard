@@ -51,6 +51,11 @@ func run(cmd string, args []string) int {
 		return blocked(args)
 	case "tray":
 		return trayAgent()
+	case "notify-test":
+		if !hasFlag(args, "--quiet") {
+			attachConsole()
+		}
+		return notifyTest()
 	}
 	console := consoleCmd(cmd, args)
 	// Si la interfaz ya está abierta, se trae al frente (sin pedir UAC otra vez).
@@ -277,6 +282,27 @@ func trayAgent() int {
 		return 1
 	}
 	return 0
+}
+
+// notifyTest envía un aviso de prueba y dice si Windows lo ha mostrado.
+func notifyTest() int {
+	fmt.Println("Enviando un aviso de prueba a Windows…")
+	res, err := tray.TestNote("AppGuard — prueba", "Si ves esto, los avisos de AppGuard funcionan.", 10*time.Second)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "Error:", err)
+		return 1
+	}
+	switch res {
+	case tray.NoteShown:
+		fmt.Println("Windows ha mostrado el aviso.")
+		return 0
+	case tray.NoteTimedOut:
+		fmt.Println("Windows ha aceptado el aviso pero lo ha cerrado sin mostrarlo.")
+	default:
+		fmt.Println("Windows no ha respondido: no ha mostrado el aviso.")
+	}
+	fmt.Println("Revisa Configuración → Sistema → Notificaciones (que estén activadas, sin \"No molestar\" y con AppGuard permitido).")
+	return 2
 }
 
 // openUI abre la interfaz gráfica (pedirá permisos de administrador).

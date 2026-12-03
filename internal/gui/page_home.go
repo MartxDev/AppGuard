@@ -36,6 +36,7 @@ func newHome(a *App) *homeView { return &homeView{a: a} }
 func (v *homeView) Title() string { return "Inicio" }
 
 func (v *homeView) OnShow() { v.load() }
+func (v *homeView) Reload() { v.load() }
 
 func (v *homeView) load() {
 	a := v.a
@@ -168,14 +169,15 @@ func (v *homeView) serviceBanner(gtx C) D {
 
 func (v *homeView) stats(gtx C) D {
 	a := v.a
-	kills, enforce := 0, 0
+	kills, enforce, blocked := 0, 0, 0
 	var last time.Time
 	if v.st != nil {
 		for _, s := range v.st.Targets {
 			kills += s.Kills
 			enforce += s.Enforcements
-			if s.LastDetected.After(last) {
-				last = s.LastDetected
+			blocked += s.Blocked
+			if s.LastActivity().After(last) {
+				last = s.LastActivity()
 			}
 		}
 	}
@@ -208,7 +210,7 @@ func (v *homeView) stats(gtx C) D {
 		stat(icPower, svc, capitalize(a.svc), "Vigilancia", "servicio de Windows"),
 		stat(icShield, cnAccent, fmt.Sprint(a.nTargets), "Apps vigiladas", "bloqueadas o desinstaladas"),
 		stat(icZap, cnWarning, fmt.Sprint(kills), "Procesos finalizados", fmt.Sprintf("%d intervenciones del servicio", enforce)),
-		stat(icClock, cnMuted, ago(last), "Última actividad", fmt.Sprintf("%d aperturas bloqueadas", v.blocked)),
+		stat(icClock, cnMuted, ago(last), "Última actividad", plural(max(blocked, v.blocked), "apertura bloqueada", "aperturas bloqueadas")),
 	)
 }
 

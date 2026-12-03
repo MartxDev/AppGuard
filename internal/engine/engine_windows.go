@@ -14,6 +14,7 @@ package engine
 
 import (
 	"context"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -65,9 +66,11 @@ type Engine struct {
 	roots    safety.Roots
 	profiles []string
 
-	stateMu sync.Mutex
-	state   *config.State
-	dirty   bool
+	stateMu   sync.Mutex
+	state     *config.State
+	dirty     bool
+	deltas    []func(*config.State) // cambios aún no guardados en disco
+	stateSeen time.Time             // modificación de state.json ya leída
 
 	scanner         *proc.Scanner
 	matched         map[uint32]*matchInfo
@@ -135,6 +138,7 @@ func (e *Engine) Run(ctx context.Context) error {
 	run(e.worker)
 	run(e.periodic)
 	run(e.stateSaver)
+	run(e.blockedLoop)
 	e.requestAll("inicio del servicio")
 
 	<-ctx.Done()
@@ -307,12 +311,11 @@ func (e *Engine) scanOnce() {
 			e.emit(events.Event{Kind: events.KindKill, TargetID: id, Target: c.t.DisplayName,
 				Detail: strings.Join(uniqueNames(res.Killed), ", "), Count: len(res.Killed)})
 			e.aggressiveUntil.Store(time.Now().Add(aggr).UnixNano())
-			e.stateMu.Lock()
-			st := e.state.Get(id)
-			st.Kills += len(res.Killed)
-			st.LastDetected = time.Now()
-			e.dirty = true
-			e.stateMu.Unlock()
+			n, now := len(res.Killed), time.Now()
+			e.mutate(id, func(st *config.TargetState) {
+				st.Kills += n
+				st.LastDetected = now
+			})
 		}
 		for _, p := range ps {
 			if m := e.matched[p.PID]; m != nil {
@@ -432,12 +435,19 @@ func (e *Engine) handle(r request) {
 	if rep.OfficialRan {
 		e.officialAt[t.ID] = now
 	}
-	e.stateMu.Lock()
-	st = e.state.Get(t.ID)
+	e.mutate(t.ID, func(st *config.TargetState) { RecordEnforce(st, now, ev, rep) })
+	e.saveState()
+}
+
+// RecordEnforce anota en el estado una aplicación (del servicio o de la
+// interfaz): evidencia, procesos finalizados, pendientes y errores.
+func RecordEnforce(st *config.TargetState, now time.Time, evidence []string, rep *enforce.Report) {
 	st.LastEnforce = now
-	if len(ev) > 0 {
+	if len(evidence) > 0 || len(rep.Killed) > 0 {
 		st.LastDetected = now
-		st.LastEvidence = ev
+	}
+	if len(evidence) > 0 {
+		st.LastEvidence = evidence
 	}
 	st.Enforcements++
 	st.Kills += len(rep.Killed)
@@ -451,9 +461,17 @@ func (e *Engine) handle(r request) {
 	}
 	st.LastError = strings.Join(rep.Errors, " | ")
 	st.LastEnforceNotes = rep.Remaining
+}
+
+// mutate cambia el estado de un objetivo en memoria y anota el cambio para
+// aplicarlo sobre state.json al guardar (sin pisar lo que haya escrito la
+// interfaz mientras tanto).
+func (e *Engine) mutate(id string, f func(*config.TargetState)) {
+	e.stateMu.Lock()
+	defer e.stateMu.Unlock()
+	f(e.state.Get(id))
+	e.deltas = append(e.deltas, func(s *config.State) { f(s.Get(id)) })
 	e.dirty = true
-	e.stateMu.Unlock()
-	e.saveState()
 }
 
 // emit publica un evento para el agente de avisos (sin bloquear el motor).
@@ -518,6 +536,73 @@ func (e *Engine) periodic(ctx context.Context) {
 	}
 }
 
+// blockedLoop cuenta las aperturas impedidas por el bloqueo por nombre
+// (IFEO). La app ni llega a arrancar: quien escribe blocked.log es el
+// "appguard blocked" que Windows lanza en su lugar, así que el servicio no ve
+// ningún proceso y sin esto no anotaría nada.
+func (e *Engine) blockedLoop(ctx context.Context) {
+	// Se lee desde el principio: la primera pasada recupera lo que pasó con
+	// el servicio parado (solo lo posterior a lo ya anotado de cada app).
+	tail := events.NewTailer(config.BlockedLogPath(), false)
+	catchUp := true
+	tick := time.NewTicker(2 * time.Second)
+	defer tick.Stop()
+	for {
+		if lines, err := tail.Poll(); err == nil {
+			if len(lines) > 0 {
+				e.countBlocked(lines, catchUp)
+			}
+			catchUp = false
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
+
+// countBlocked anota en cada app las aperturas bloqueadas de esas líneas.
+// Con catchUp se saltan las que ya estaban anotadas (no son posteriores a la
+// última apertura bloqueada registrada de esa app).
+func (e *Engine) countBlocked(lines []string, catchUp bool) {
+	known := map[string]time.Time{}
+	if catchUp {
+		e.stateMu.Lock()
+		for id, st := range e.state.Targets {
+			known[id] = st.LastBlocked
+		}
+		e.stateMu.Unlock()
+	}
+	byExe := map[string]compiled{}
+	for _, c := range e.snapshotTargets() {
+		for _, n := range c.t.IFEONames {
+			byExe[strings.ToLower(n)] = c
+		}
+	}
+	for _, l := range lines {
+		ev, ok := events.ParseBlocked(l)
+		if !ok {
+			continue
+		}
+		c, ok := byExe[strings.ToLower(ev.Detail)]
+		if !ok {
+			continue
+		}
+		at := ev.Time
+		if catchUp && !at.After(known[c.t.ID]) {
+			continue
+		}
+		e.log.Debugf("[%s] se impidió abrir %s", c.t.DisplayName, ev.Detail)
+		e.mutate(c.t.ID, func(st *config.TargetState) {
+			st.Blocked++
+			if at.After(st.LastBlocked) {
+				st.LastBlocked = at
+			}
+		})
+	}
+}
+
 func (e *Engine) stateSaver(ctx context.Context) {
 	t := time.NewTicker(10 * time.Second)
 	defer t.Stop()
@@ -534,7 +619,13 @@ func (e *Engine) stateSaver(ctx context.Context) {
 func (e *Engine) saveState() {
 	e.stateMu.Lock()
 	defer e.stateMu.Unlock()
+	path := config.StatePath()
 	if !e.dirty {
+		// Recoge lo que haya anotado la interfaz (aplicaciones manuales).
+		if st, err := os.Stat(path); err == nil && st.ModTime().After(e.stateSeen) {
+			e.state = config.LoadState(path)
+			e.stateSeen = st.ModTime()
+		}
 		return
 	}
 	// Se conserva solo el estado de objetivos existentes.
@@ -542,14 +633,28 @@ func (e *Engine) saveState() {
 	for _, c := range e.snapshotTargets() {
 		ids[c.t.ID] = true
 	}
-	for id := range e.state.Targets {
-		if !ids[id] {
-			delete(e.state.Targets, id)
+	if cfg, err := config.Load(config.ConfigPath()); err == nil {
+		for _, t := range cfg.Targets { // incluye las recién guardadas por la interfaz
+			ids[t.ID] = true
 		}
 	}
-	if err := config.SaveState(config.StatePath(), e.state); err != nil {
+	deltas := e.deltas
+	s, err := config.UpdateState(path, func(s *config.State) {
+		for _, d := range deltas {
+			d(s)
+		}
+		for id := range s.Targets {
+			if !ids[id] {
+				delete(s.Targets, id)
+			}
+		}
+	})
+	if err != nil {
 		e.log.Warnf("no se pudo guardar el estado: %v", err)
 		return
 	}
-	e.dirty = false
+	e.state, e.deltas, e.dirty = s, nil, false
+	if st, err := os.Stat(path); err == nil {
+		e.stateSeen = st.ModTime()
+	}
 }

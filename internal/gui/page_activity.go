@@ -36,6 +36,7 @@ func newActivity(a *App) *activityView {
 
 func (v *activityView) Title() string { return "Actividad" }
 func (v *activityView) OnShow()       { v.load() }
+func (v *activityView) Reload()       { v.load() }
 
 func (v *activityView) load() {
 	a := v.a

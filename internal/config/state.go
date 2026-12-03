@@ -3,6 +3,7 @@ package config
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"time"
 )
@@ -18,6 +19,22 @@ type TargetState struct {
 	LastEvidence     []string  `json:"lastEvidence,omitempty"`
 	LastError        string    `json:"lastError,omitempty"`
 	LastEnforceNotes []string  `json:"lastEnforceNotes,omitempty"`
+	// Blocked cuenta las aperturas impedidas por el bloqueo por nombre (IFEO):
+	// la app ni llega a arrancar, así que no hay procesos que finalizar.
+	Blocked     int       `json:"blocked,omitempty"`
+	LastBlocked time.Time `json:"lastBlocked,omitempty"`
+}
+
+// LastActivity es lo último que se detectó de la app (proceso, restos o un
+// intento de abrirla).
+func (t *TargetState) LastActivity() time.Time {
+	if t == nil {
+		return time.Time{}
+	}
+	if t.LastBlocked.After(t.LastDetected) {
+		return t.LastBlocked
+	}
+	return t.LastDetected
 }
 
 // State es el contenido de state.json.
@@ -63,4 +80,21 @@ func SaveState(path string, s *State) error {
 		return err
 	}
 	return WriteFileAtomic(path, b)
+}
+
+// UpdateState lee state.json, aplica fn y lo guarda, con un bloqueo entre
+// procesos: el servicio y la interfaz pueden anotar a la vez sin pisarse.
+// Devuelve el estado resultante.
+func UpdateState(path string, fn func(*State)) (*State, error) {
+	unlock, err := lockFile(path, 10*time.Second)
+	if err != nil {
+		return nil, fmt.Errorf("no se pudo bloquear el estado: %w", err)
+	}
+	defer unlock()
+	s := LoadState(path)
+	fn(s)
+	if err := SaveState(path, s); err != nil {
+		return nil, err
+	}
+	return s, nil
 }

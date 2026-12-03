@@ -33,6 +33,7 @@ func (fakeSetup) Install(o SetupOptions, out io.Writer) error {
 func (fakeSetup) Uninstall(bool, io.Writer) error { return nil }
 func (fakeSetup) SetTrayAtLogon(bool) error       { return nil }
 func (fakeSetup) LaunchInstalled() error          { return nil }
+func (fakeSetup) TestNotification() error         { return nil }
 
 type renderer struct {
 	t   *testing.T

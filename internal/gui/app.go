@@ -60,6 +60,9 @@ type Setup interface {
 	SetTrayAtLogon(on bool) error
 	// LaunchInstalled abre la copia instalada y la actual debe cerrarse.
 	LaunchInstalled() error
+	// TestNotification envía un aviso real de Windows como el usuario (igual
+	// que la bandeja) y devuelve un error si Windows no lo muestra.
+	TestNotification() error
 }
 
 // Options configura la interfaz.
@@ -86,6 +89,9 @@ type View interface {
 
 // shower lo implementan las vistas que se refrescan al volver a verse.
 type shower interface{ OnShow() }
+
+// reloader lo implementan las páginas que muestran datos del servicio.
+type reloader interface{ Reload() }
 
 type section struct {
 	id, title string
@@ -123,6 +129,8 @@ type App struct {
 	wizard     *setupWizard
 	upd        Updater
 	updS       updState
+	// stateUpdated: última versión de state.json vista (para refrescar).
+	stateUpdated time.Time
 
 	toasts []*toast
 	pal    *palette
@@ -305,6 +313,7 @@ func (a *App) refreshGlobal() {
 			notify = cfg.Notify()
 		}
 		evs, _ := a.b.RecentEvents(20)
+		stUpdated := a.b.LoadState().Updated
 		var info SetupInfo
 		if a.opts.Setup != nil {
 			info = a.opts.Setup.Info()
@@ -314,18 +323,26 @@ func (a *App) refreshGlobal() {
 			if a.opts.Setup != nil {
 				a.setup = info
 			}
-			a.newEvents(evs)
+			fresh := a.newEvents(evs)
+			// Si el servicio ha anotado algo, la página abierta se actualiza
+			// sola (contadores, última detección, actividad).
+			if fresh || !stUpdated.Equal(a.stateUpdated) {
+				a.stateUpdated = stUpdated
+				if r, ok := a.section().top().(reloader); ok {
+					r.Reload()
+				}
+			}
 		}
 	})
 }
 
 // newEvents muestra como aviso interno lo que haya hecho el servicio desde
 // la última vez (solo mientras la ventana está abierta).
-func (a *App) newEvents(evs []events.Event) {
-	var fresh []events.Event
+func (a *App) newEvents(evs []events.Event) (fresh bool) {
+	var news []events.Event
 	for _, e := range evs {
 		if e.Time.After(a.lastEvent) {
-			fresh = append(fresh, e)
+			news = append(news, e)
 		}
 	}
 	if len(evs) > 0 {
@@ -333,18 +350,18 @@ func (a *App) newEvents(evs []events.Event) {
 	}
 	if !a.eventsSeen { // la primera lectura solo marca el punto de partida
 		a.eventsSeen = true
-		return
+		return false
 	}
-	for _, e := range fresh {
+	for _, e := range news {
 		if e.Kind.IsUpdate() {
 			a.loadUpdates() // el servicio ha comprobado o instalado
 			break
 		}
 	}
 	if !a.notify.Enabled {
-		return
+		return len(news) > 0
 	}
-	for _, e := range fresh {
+	for _, e := range news {
 		if e.Kind == events.KindUpdated {
 			continue // lo dice ya la propia ventana nueva
 		}
@@ -354,6 +371,7 @@ func (a *App) newEvents(evs []events.Event) {
 		}
 		a.toast(toastWarn, e.Title(), e.Body())
 	}
+	return len(news) > 0
 }
 
 // ---------------------------------------------------------------------------

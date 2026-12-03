@@ -59,6 +59,9 @@ type agent struct {
 	queue     []note
 	pausedTo  time.Time
 	clickPage string // sección que abre el clic en el último aviso
+	// balloon recibe lo que Windows dice del último aviso (solo en TestNote).
+	balloon chan uint32
+	class   string
 }
 
 // LogPath es el registro del agente (en el perfil del usuario: el agente no
@@ -132,7 +135,11 @@ func Run(opts Options) error {
 }
 
 func (a *agent) createWindow() error {
-	cls := utf16Ptr("AppGuardTrayWindow")
+	name := a.class
+	if name == "" {
+		name = "AppGuardTrayWindow"
+	}
+	cls := utf16Ptr(name)
 	wc := wndClassEx{
 		WndProc:   windows.NewCallback(wndProc),
 		Instance:  moduleHandle(),
@@ -182,7 +189,7 @@ func (a *agent) showNote(n note) {
 	d.Flags = nifInfo
 	copyUTF16(d.InfoTitle[:], n.title)
 	copyUTF16(d.Info[:], n.body)
-	d.InfoFlags = niifUser | niifLargeIcon | niifRespectQuiet
+	d.InfoFlags = niifUser | niifLargeIcon
 	d.BalloonIcon = a.iconLg
 	err := shellNotify(nimModify, &d)
 	if err != nil {
@@ -272,6 +279,19 @@ func wndProc(hwnd, umsg, wparam, lparam uintptr) uintptr {
 			a.menu()
 		case ninSelect, ninKeySelect, wmLButtonDblClk:
 			go a.opts.Open("")
+		case ninBalloonShow, ninBalloonHide, ninBalloonTime:
+			switch uint32(lparam & 0xffff) {
+			case ninBalloonShow:
+				a.log.Infof("Windows ha mostrado el aviso")
+			case ninBalloonTime:
+				a.log.Infof("el aviso se cerró solo (o Windows no lo mostró)")
+			}
+			if a.balloon != nil {
+				select {
+				case a.balloon <- uint32(lparam & 0xffff):
+				default:
+				}
+			}
 		case ninBalloonClick:
 			a.mu.Lock()
 			page := a.clickPage
@@ -417,4 +437,55 @@ func compose(due []events.Event) note {
 		title: fmt.Sprintf("AppGuard ha actuado sobre %d apps", len(due)),
 		body:  strings.Join(parts, ", ") + ". Haz clic para ver la actividad.",
 	}
+}
+
+// NoteResult es lo que respondió Windows a un aviso de prueba.
+type NoteResult int
+
+const (
+	NoteShown    NoteResult = iota // Windows lo mostró
+	NoteTimedOut                   // se cerró sin mostrarse (o nadie lo vio)
+	NoteNoAnswer                   // Windows no respondió nada
+)
+
+// TestNote muestra un aviso con un icono propio y temporal (independiente
+// del agente que esté en marcha) y espera la respuesta de Windows.
+func TestNote(title, body string, wait time.Duration) (NoteResult, error) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	a := &agent{log: logx.New(LogPath()), balloon: make(chan uint32, 4), class: "AppGuardTrayTest"}
+	defer a.log.Close()
+	current = a
+	if err := a.createWindow(); err != nil {
+		return NoteNoAnswer, err
+	}
+	defer procDestroyWindow.Call(uintptr(a.hwnd))
+	a.iconSm = loadAppIcon(smCxSmIcon)
+	a.iconLg = loadAppIcon(smCxIcon)
+	if err := a.addIcon(); err != nil {
+		return NoteNoAnswer, fmt.Errorf("no se pudo crear el icono: %w", err)
+	}
+	defer a.removeIcon()
+	a.showNote(note{title: title, body: body})
+	deadline := time.Now().Add(wait)
+	var m msg
+	for time.Now().Before(deadline) {
+		for {
+			r, _, _ := procPeekMessageW.Call(uintptr(unsafe.Pointer(&m)), 0, 0, 0, pmRemove)
+			if r == 0 {
+				break
+			}
+			procTranslateMessage.Call(uintptr(unsafe.Pointer(&m)))
+			procDispatchMessageW.Call(uintptr(unsafe.Pointer(&m)))
+		}
+		select {
+		case c := <-a.balloon:
+			if c == ninBalloonShow {
+				return NoteShown, nil
+			}
+			return NoteTimedOut, nil
+		case <-time.After(30 * time.Millisecond):
+		}
+	}
+	return NoteNoAnswer, nil
 }

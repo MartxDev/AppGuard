@@ -38,6 +38,7 @@ func newTargets(a *App) *targetsView {
 
 func (v *targetsView) Title() string { return "Apps vigiladas" }
 func (v *targetsView) OnShow()       { v.load() }
+func (v *targetsView) Reload()       { v.load() }
 
 func (v *targetsView) load() {
 	a := v.a
@@ -214,10 +215,11 @@ func (v *targetsView) row(gtx C, t config.Target) D {
 				)
 			}),
 			layout.Rigid(func(gtx C) D {
-				if st == nil || st.Kills == 0 {
+				// Veces que ha actuado: procesos finalizados y aperturas impedidas.
+				if st == nil || st.Kills+st.Blocked == 0 {
 					return D{}
 				}
-				return a.label(fmt.Sprintf("%d", st.Kills), sizeXS, colMuted)(gtx)
+				return a.label(fmt.Sprintf("%d", st.Kills+st.Blocked), sizeXS, colMuted)(gtx)
 			}),
 		)
 	})
@@ -367,11 +369,12 @@ func (v *targetsView) stateCards(gtx C, t *config.Target, st *config.TargetState
 			})
 		}
 	}
-	return grid(gtx, columns(gtx, 150, 4), 10, 10,
-		stat("Procesos finalizados", fmt.Sprint(st.Kills)),
+	return grid(gtx, columns(gtx, 112, 5), 10, 10,
+		stat("Bloqueos", fmt.Sprint(st.Blocked)),  // aperturas impedidas (IFEO)
+		stat("Finalizados", fmt.Sprint(st.Kills)), // procesos cerrados
 		stat("Intervenciones", fmt.Sprint(st.Enforcements)),
-		stat("Última detección", ago(st.LastDetected)),
-		stat("Última aplicación", ago(st.LastEnforce)),
+		stat("Detectada", ago(st.LastActivity())),
+		stat("Aplicada", ago(st.LastEnforce)),
 	)
 }
 

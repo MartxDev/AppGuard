@@ -5,11 +5,13 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"strings"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -20,7 +22,6 @@ import (
 	"appguard/internal/core"
 	"appguard/internal/gui"
 	"appguard/internal/setup"
-	"appguard/internal/tui"
 	"appguard/internal/update"
 )
 
@@ -43,7 +44,7 @@ func consoleCmd(cmd string, args []string) bool {
 	case "tray", "blocked":
 		return false
 	case "ui":
-		return hasFlag(args, "--tui")
+		return false
 	case "uninstall-app", "setup":
 		return hasFlag(args, "--quiet", "/quiet", "-q")
 	}
@@ -120,19 +121,12 @@ func flagValue(args []string, name string) string {
 	return ""
 }
 
-// ui abre la interfaz gráfica (o la de texto con --tui).
+// ui abre la interfaz gráfica.
 func ui(args []string) int {
 	demo := hasFlag(args, "--demo")
 	var b core.Backend = app.Backend{}
 	if demo {
 		b = core.NewDemo()
-	}
-	if hasFlag(args, "--tui") {
-		if err := tui.Run(b); err != nil {
-			fmt.Fprintln(os.Stderr, "Error:", err)
-			return 1
-		}
-		return 0
 	}
 	opts := gui.Options{Backend: b, Version: version, Page: flagValue(args, "--page")}
 	if !demo {
@@ -307,6 +301,23 @@ func (setupAdapter) SetTrayAtLogon(on bool) error {
 		exe, _ = os.Executable()
 	}
 	return setup.StartTrayForUser(exe)
+}
+
+func (setupAdapter) TestNotification() error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	code, err := setup.RunAsShellUser(exe, "notify-test --quiet", 30*time.Second)
+	switch {
+	case err != nil:
+		return fmt.Errorf("no se pudo enviar el aviso: %w", err)
+	case code == 0:
+		return nil
+	case code == 2:
+		return errors.New("Windows no ha mostrado el aviso. Revisa Configuración → Sistema → Notificaciones: que estén activadas, que «No molestar» esté desactivado y que AppGuard tenga permiso")
+	}
+	return fmt.Errorf("el aviso de prueba terminó con el código %d", code)
 }
 
 func (setupAdapter) LaunchInstalled() error {

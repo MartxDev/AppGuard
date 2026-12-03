@@ -1,4 +1,4 @@
-// Package core define lo que las interfaces (TUI y GUI) necesitan del
+// Package core define lo que la interfaz gráfica necesita del
 // sistema. Tiene una implementación real para Windows (internal/app) y otra de
 // demostración que funciona en cualquier sistema sin tocar nada.
 package core

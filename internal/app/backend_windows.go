@@ -13,6 +13,7 @@ import (
 	"appguard/internal/core"
 	"appguard/internal/discover"
 	"appguard/internal/enforce"
+	"appguard/internal/engine"
 	"appguard/internal/events"
 	"appguard/internal/inventory"
 	"appguard/internal/logx"
@@ -104,6 +105,15 @@ func (Backend) Apply(t config.Target, dry bool, on func(logx.Entry)) core.ApplyR
 		reason = "simulación desde la interfaz"
 	}
 	rep := enforce.Enforce(t, enforce.Options{DryRun: dry, Reason: reason, Log: log})
+	if !dry && t.Action.Watches() {
+		// Cuenta como una intervención más en las estadísticas de la app.
+		now := time.Now()
+		if _, err := config.UpdateState(config.StatePath(), func(s *config.State) {
+			engine.RecordEnforce(s.Get(t.ID), now, nil, rep)
+		}); err != nil {
+			log.Warnf("no se pudieron guardar las estadísticas: %v", err)
+		}
+	}
 	return core.ApplyResult{Killed: rep.Killed, Removed: rep.Removed, Pending: rep.Pending, Errors: rep.Errors, Remaining: rep.Remaining}
 }
 

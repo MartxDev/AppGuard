@@ -15,9 +15,8 @@ const usage = `AppGuard %s — vigila, finaliza, desinstala a fondo y bloquea ap
 
 Uso:
   appguard                         Abre la interfaz (pide permisos de administrador).
-  appguard ui [--demo] [--tui] [--page home|targets|block|uninstall|activity|settings]
-                                   Igual; --demo usa datos simulados y no cambia nada,
-                                   --tui abre la interfaz de texto en la consola.
+  appguard ui [--demo] [--page home|targets|block|uninstall|activity|settings]
+                                   Igual; --demo usa datos simulados y no cambia nada.
   appguard setup [--quiet] [--no-desktop] [--no-tray]
                                    Instala AppGuard en Program Files (sin --quiet, con asistente).
   appguard uninstall-app [--quiet] [--keep-data]

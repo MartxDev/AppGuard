@@ -20,6 +20,7 @@ var (
 	procDestroyWindow           = user32.NewProc("DestroyWindow")
 	procDefWindowProcW          = user32.NewProc("DefWindowProcW")
 	procGetMessageW             = user32.NewProc("GetMessageW")
+	procPeekMessageW            = user32.NewProc("PeekMessageW")
 	procTranslateMessage        = user32.NewProc("TranslateMessage")
 	procDispatchMessageW        = user32.NewProc("DispatchMessageW")
 	procPostMessageW            = user32.NewProc("PostMessageW")
@@ -49,9 +50,13 @@ const (
 	wmLButtonUp      = 0x0202
 	wmLButtonDblClk  = 0x0203
 	wmUser           = 0x0400
+	pmRemove         = 0x0001
 	wmApp            = 0x8000
 	ninSelect        = wmUser + 0
 	ninKeySelect     = wmUser + 1
+	ninBalloonShow   = wmUser + 2
+	ninBalloonHide   = wmUser + 3
+	ninBalloonTime   = wmUser + 4
 	ninBalloonClick  = wmUser + 5
 	nimAdd           = 0
 	nimModify        = 1

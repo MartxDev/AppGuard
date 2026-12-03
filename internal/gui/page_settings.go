@@ -28,6 +28,7 @@ type settingsView struct {
 
 	uninstallApp widget.Clickable
 	testNotify   widget.Clickable
+	testing      bool
 	upd          updCard
 }
 
@@ -136,8 +137,23 @@ func (v *settingsView) handle(gtx C) {
 	if v.tray.Update(gtx) {
 		v.setTray(v.tray.Value)
 	}
-	if v.testNotify.Clicked(gtx) {
-		a.toast(toastWarn, "Así se verán los avisos", "Ejemplo: se finalizaron 2 procesos de una app vigilada.")
+	if v.testNotify.Clicked(gtx) && !v.testing {
+		if a.opts.Setup == nil {
+			a.toast(toastWarn, "Así se verán los avisos", "Ejemplo: se finalizaron 2 procesos de una app vigilada.")
+		} else {
+			v.testing = true
+			a.async(func() func() {
+				err := a.opts.Setup.TestNotification()
+				return func() {
+					v.testing = false
+					if err != nil {
+						a.toast(toastError, "El aviso no se ha mostrado", err.Error())
+					} else {
+						a.toast(toastSuccess, "Windows ha mostrado el aviso", "Los avisos de la bandeja funcionan en este equipo.")
+					}
+				}
+			})
+		}
 	}
 	if v.svcBusy == "" {
 		if v.svcInstall.Clicked(gtx) {
@@ -248,9 +264,16 @@ func (v *settingsView) notifyCard(gtx C) D {
 				func(gtx C) D { return a.toggle(gtx, &v.tray, a.opts.Setup == nil && !a.b.IsDemo()) })
 		},
 		func(gtx C) D {
-			return a.settingRow(gtx, "Probar", "Muestra un aviso de ejemplo en esta ventana.",
+			desc := "Envía un aviso de prueba de Windows, igual que los de la bandeja, y comprueba que se muestra."
+			if a.opts.Setup == nil {
+				desc = "Muestra un aviso de ejemplo en esta ventana."
+			}
+			return a.settingRow(gtx, "Probar", desc,
 				func(gtx C) D {
-					return a.button(gtx, &v.testNotify, "Mostrar ejemplo", btnOpts{icon: icBell, small: true})
+					if v.testing {
+						return a.spinner(gtx, 18, colAccent)
+					}
+					return a.button(gtx, &v.testNotify, "Enviar aviso de prueba", btnOpts{icon: icBell, small: true})
 				})
 		},
 	))

@@ -289,13 +289,63 @@ func StartTrayForUser(exe string) error {
 	if !winutil.IsElevated() {
 		return exec.Command(exe, "tray").Start()
 	}
+	h, err := startAsShellUser(exe, "tray")
+	if err != nil {
+		return err
+	}
+	windows.CloseHandle(h)
+	return nil
+}
+
+// RunAsShellUser ejecuta "exe args" como el usuario de la sesión, sin
+// elevación, espera a que termine y devuelve su código de salida.
+func RunAsShellUser(exe, args string, timeout time.Duration) (int, error) {
+	var h windows.Handle
+	if !winutil.IsElevated() {
+		c := exec.Command(exe, strings.Fields(args)...)
+		if err := c.Start(); err != nil {
+			return -1, err
+		}
+		done := make(chan error, 1)
+		go func() { done <- c.Wait() }()
+		select {
+		case <-done:
+			return c.ProcessState.ExitCode(), nil
+		case <-time.After(timeout):
+			_ = c.Process.Kill()
+			return -1, errors.New("no terminó a tiempo")
+		}
+	}
+	h, err := startAsShellUser(exe, args)
+	if err != nil {
+		return -1, err
+	}
+	defer windows.CloseHandle(h)
+	ev, err := windows.WaitForSingleObject(h, uint32(timeout/time.Millisecond))
+	if err != nil {
+		return -1, err
+	}
+	if ev != windows.WAIT_OBJECT_0 {
+		_ = windows.TerminateProcess(h, 1)
+		return -1, errors.New("no terminó a tiempo")
+	}
+	var code uint32
+	if err := windows.GetExitCodeProcess(h, &code); err != nil {
+		return -1, err
+	}
+	return int(code), nil
+}
+
+// startAsShellUser lanza "exe args" con el token del Explorador de esta
+// sesión y devuelve el identificador del proceso.
+func startAsShellUser(exe, args string) (windows.Handle, error) {
 	var mySession uint32
 	if err := windows.ProcessIdToSessionId(uint32(os.Getpid()), &mySession); err != nil {
-		return err
+		return 0, err
 	}
 	all, err := proc.Snapshot()
 	if err != nil {
-		return err
+		return 0, err
 	}
 	var shell uint32
 	for _, p := range all {
@@ -309,26 +359,26 @@ func StartTrayForUser(exe string) error {
 		}
 	}
 	if shell == 0 {
-		return errNoShell
+		return 0, errNoShell
 	}
 	hp, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, shell)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer windows.CloseHandle(hp)
 	var tok windows.Token
 	if err := windows.OpenProcessToken(hp, windows.TOKEN_DUPLICATE|windows.TOKEN_QUERY|windows.TOKEN_ASSIGN_PRIMARY, &tok); err != nil {
-		return err
+		return 0, err
 	}
 	defer tok.Close()
 	var dup windows.Token
 	if err := windows.DuplicateTokenEx(tok, windows.TOKEN_ALL_ACCESS, nil, windows.SecurityImpersonation, windows.TokenPrimary, &dup); err != nil {
-		return err
+		return 0, err
 	}
 	defer dup.Close()
 	_ = winutil.EnablePrivileges("SeImpersonatePrivilege")
 	app, _ := syscall.UTF16PtrFromString(exe)
-	cmd, _ := syscall.UTF16PtrFromString(`"` + exe + `" tray`)
+	cmd, _ := syscall.UTF16PtrFromString(`"` + exe + `" ` + args)
 	dir, _ := syscall.UTF16PtrFromString(wpath.Dir(exe))
 	si := windows.StartupInfo{}
 	si.Cb = uint32(unsafe.Sizeof(si))
@@ -337,11 +387,10 @@ func StartTrayForUser(exe string) error {
 		uintptr(unsafe.Pointer(app)), uintptr(unsafe.Pointer(cmd)), 0, 0,
 		uintptr(unsafe.Pointer(dir)), uintptr(unsafe.Pointer(&si)), uintptr(unsafe.Pointer(&pi)))
 	if r == 0 {
-		return fmt.Errorf("CreateProcessWithTokenW: %w", err)
+		return 0, fmt.Errorf("CreateProcessWithTokenW: %w", err)
 	}
 	windows.CloseHandle(pi.Thread)
-	windows.CloseHandle(pi.Process)
-	return nil
+	return pi.Process, nil
 }
 
 // ---------------------------------------------------------------------------

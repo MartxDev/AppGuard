@@ -3,7 +3,9 @@ package config
 import (
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 func TestSaveLoad(t *testing.T) {
@@ -98,5 +100,27 @@ func TestUninstallActionNotWatched(t *testing.T) {
 	}
 	if !ActionUninstall.Removes() || ActionUninstall.Watches() || ActionKill.Removes() {
 		t.Fatal("Removes/Watches")
+	}
+}
+
+func TestUpdateStateConcurrent(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "state.json")
+	var wg sync.WaitGroup
+	for i := 0; i < 20; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := UpdateState(p, func(s *State) { s.Get("x").Kills++ }); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	if got := LoadState(p).Get("x").Kills; got != 20 {
+		t.Fatalf("se perdieron actualizaciones: %d de 20", got)
+	}
+	st := &TargetState{LastDetected: time.Unix(100, 0), LastBlocked: time.Unix(200, 0)}
+	if !st.LastActivity().Equal(time.Unix(200, 0)) {
+		t.Fatal("LastActivity debe tener en cuenta las aperturas bloqueadas")
 	}
 }

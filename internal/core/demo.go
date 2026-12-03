@@ -92,7 +92,8 @@ func (d *demoBackend) seed() {
 	}
 	_ = config.Save(d.cfgPath(), cfg)
 	st := &config.State{Targets: map[string]*config.TargetState{
-		"fakeintrusive": {Kills: 14, Enforcements: 3, LastDetected: d.start.Add(-3 * time.Hour), LastEnforce: d.start.Add(-3 * time.Hour)},
+		"fakeintrusive": {Kills: 14, Enforcements: 3, LastDetected: d.start.Add(-3 * time.Hour), LastEnforce: d.start.Add(-3 * time.Hour),
+			Blocked: 6, LastBlocked: d.start.Add(-time.Hour)},
 		"shady-toolbar": {Kills: 5, Enforcements: 2, LastDetected: d.start.Add(-26 * time.Hour), LastEnforce: d.start.Add(-26 * time.Hour),
 			PendingReboot: []string{`C:\ProgramData\ShadyToolbar\st.dll`}},
 	}}
