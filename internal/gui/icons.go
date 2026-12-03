@@ -86,9 +86,13 @@ func parseIcon(n iconName) []iconCmd {
 	}
 	var cmds []iconCmd
 	for _, tok := range strings.Fields(string(n)) {
-		if len(tok) == 1 && strings.Contains("MLHVCZOA", tok) {
+		// La orden puede ir sola ("M") o pegada al primer número ("M3").
+		if strings.IndexByte("MLHVCZOA", tok[0]) >= 0 {
 			cmds = append(cmds, iconCmd{op: tok[0]})
-			continue
+			tok = tok[1:]
+			if tok == "" {
+				continue
+			}
 		}
 		v, err := strconv.ParseFloat(tok, 32)
 		if err == nil && len(cmds) > 0 {

@@ -1,0 +1,191 @@
+package gui
+
+import (
+	"image"
+	"image/png"
+	"io"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"gioui.org/gpu/headless"
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/unit"
+
+	"appguard/internal/core"
+)
+
+// fakeSetup simula una instalación ya existente (para el asistente de
+// actualización) sin tocar el sistema.
+type fakeSetup struct{ installed bool }
+
+func (f fakeSetup) Info() SetupInfo {
+	return SetupInfo{Installed: f.installed, Version: "0.9.0", Dir: `C:\Program Files\AppGuard`}
+}
+func (fakeSetup) Install(o SetupOptions, out io.Writer) error {
+	io.WriteString(out, "Copiando AppGuard…\n✓ servicio registrado\n")
+	return nil
+}
+func (fakeSetup) Uninstall(bool, io.Writer) error { return nil }
+func (fakeSetup) SetTrayAtLogon(bool) error       { return nil }
+func (fakeSetup) LaunchInstalled() error          { return nil }
+
+type renderer struct {
+	t   *testing.T
+	a   *App
+	win *headless.Window
+	sz  image.Point
+	dir string
+}
+
+// frame dibuja un fotograma; repite unas cuantas veces para que el trabajo
+// en segundo plano (a.async) termine y se aplique.
+func (r *renderer) frame(settle time.Duration) {
+	r.t.Helper()
+	deadline := time.Now().Add(settle)
+	for {
+		r.a.drain()
+		var ops op.Ops
+		gtx := layout.Context{Ops: &ops, Now: time.Now(), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: layout.Exact(r.sz)}
+		func() {
+			defer func() {
+				if e := recover(); e != nil {
+					r.t.Fatalf("pánico al maquetar: %v", e)
+				}
+			}()
+			r.a.frame(gtx)
+		}()
+		if err := r.win.Frame(&ops); err != nil {
+			r.t.Fatal(err)
+		}
+		if time.Now().After(deadline) {
+			return
+		}
+		time.Sleep(40 * time.Millisecond)
+	}
+}
+
+func (r *renderer) shot(name string, settle time.Duration) {
+	r.t.Helper()
+	r.frame(settle)
+	if r.dir == "" {
+		return
+	}
+	img := image.NewRGBA(image.Rectangle{Max: r.sz})
+	if err := r.win.Screenshot(img); err != nil {
+		r.t.Fatal(err)
+	}
+	f, err := os.Create(filepath.Join(r.dir, name+".png"))
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	defer f.Close()
+	if err := png.Encode(f, img); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// TestRenderScreens maqueta y dibuja cada pantalla con el backend de
+// demostración. Con APPGUARD_SNAPSHOTS=<carpeta> guarda las capturas.
+func TestRenderScreens(t *testing.T) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	t.Setenv("TMP", t.TempDir())
+	t.Setenv("TEMP", os.Getenv("TMP"))
+	sz := image.Pt(1240, 800)
+	win, err := headless.NewWindow(sz.X, sz.Y)
+	if err != nil {
+		t.Skipf("sin GPU para renderizar: %v", err)
+	}
+	defer win.Release()
+	b := core.NewDemo()
+	r := &renderer{t: t, win: win, sz: sz, dir: os.Getenv("APPGUARD_SNAPSHOTS")}
+	r.a = newApp(Options{Backend: b, Version: "1.0.0"}, nil)
+
+	r.shot("01-inicio", 600*time.Millisecond)
+	r.a.goPage("targets")
+	r.shot("02-vigiladas", 500*time.Millisecond)
+
+	// Desinstalación limpia: revisión y ejecución.
+	ps, _ := b.InstalledPrograms()
+	var cool, shady core.Proposal
+	for _, p := range ps {
+		switch {
+		case strings.HasPrefix(p.DisplayName, "CoolPDF"):
+			cool, _ = b.FromProgram(p)
+		case strings.HasPrefix(p.DisplayName, "Shady"):
+			shady, _ = b.FromProgram(p)
+		}
+	}
+	if cool.Target.DisplayName == "" || shady.Target.DisplayName == "" {
+		t.Fatal("la demo no tiene los programas esperados")
+	}
+	r.a.goPage("uninstall")
+	r.shot("03-desinstalar", 600*time.Millisecond)
+	rv := newReview(r.a, cool.Target, cool.Warnings, reviewUninstall)
+	r.a.push(rv)
+	r.shot("04-revisar-desinstalacion", 400*time.Millisecond)
+	if got := rv.target(); got.Action.Watches() || got.BlockIFEO {
+		t.Fatalf("la desinstalación limpia no debe quedar vigilada: %+v", got)
+	}
+	run := newRun(r.a, rv.target(), runUninstall, false)
+	r.a.push(run)
+	r.shot("05-desinstalando", 3*time.Second)
+	if !run.done {
+		t.Fatal("la desinstalación de la demo no terminó")
+	}
+
+	// Bloqueo: revisión con opciones y procesos.
+	r.a.goRoot("block")
+	r.a.push(newReview(r.a, shady.Target, shady.Warnings, reviewBlock))
+	r.shot("06-revisar-bloqueo", 400*time.Millisecond)
+	r.a.goRoot("block")
+	src := r.a.section().top().(*sourceView)
+	src.tab = 1
+	src.procs.load()
+	r.frame(500 * time.Millisecond)
+	for _, it := range src.procs.items {
+		if strings.HasPrefix(it.g.Name, "fk_") {
+			it.check.Value = true
+		}
+	}
+	r.shot("07-procesos", 200*time.Millisecond)
+	src.tab = 2
+	src.rule.exe.SetText("fk_*.exe")
+	src.rule.dirtyAt = time.Now().Add(-time.Second)
+	r.shot("08-patron", 600*time.Millisecond)
+	if len(src.rule.preview) == 0 {
+		t.Fatal("la vista previa del patrón no encontró los procesos de la demo")
+	}
+
+	r.a.goPage("activity")
+	r.shot("09-actividad", 500*time.Millisecond)
+	r.a.goPage("settings")
+	r.shot("10-ajustes", 500*time.Millisecond)
+
+	// Capas: paleta de comandos y diálogo.
+	r.a.goPage("home")
+	r.a.pal.open = true
+	r.a.pal.cmds = r.a.commands()
+	r.a.pal.filter()
+	r.shot("11-paleta", 200*time.Millisecond)
+	r.a.pal.close()
+	r.a.askSelfUninstall()
+	r.shot("12-dialogo", 200*time.Millisecond)
+	r.a.dialog = nil
+
+	// Asistente de actualización.
+	r.a.opts.Setup = fakeSetup{installed: true}
+	r.a.setup = r.a.opts.Setup.Info()
+	r.a.wizard, r.a.installing = newSetupWizard(r.a), true
+	r.shot("13-asistente", 200*time.Millisecond)
+	r.a.wizard.install()
+	r.shot("14-asistente-hecho", 500*time.Millisecond)
+	if r.a.wizard.stage != wizDone {
+		t.Fatalf("el asistente no terminó: %v %s", r.a.wizard.stage, r.a.wizard.err)
+	}
+}

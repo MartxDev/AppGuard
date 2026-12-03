@@ -336,7 +336,7 @@ func (v *targetsView) detailPane(gtx C) D {
 				layout.Rigid(func(gtx C) D { return a.button(gtx, &v.editBtn, "Editar", btnOpts{icon: icEdit}) }),
 				layout.Rigid(spacer(8, 0)),
 				layout.Rigid(func(gtx C) D { return a.button(gtx, &v.pauseBtn, pause, btnOpts{icon: pauseIc}) }),
-				layout.Flexed(1, func(gtx C) D { return D{} }),
+				layout.Flexed(1, fill),
 				layout.Rigid(func(gtx C) D {
 					return a.button(gtx, &v.unblockBtn, "Desbloquear", btnOpts{kind: btnDanger, icon: icUnlock})
 				}),

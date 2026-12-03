@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"gioui.org/font"
-	"gioui.org/io/system"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/paint"
@@ -157,13 +156,13 @@ func (w *setupWizard) handle(gtx C) {
 				a.installing = false
 				return
 			}
-			a.w.Perform(system.ActionClose)
+			a.closeWindow()
 			return
 		}
 		a.installing = false
 	}
 	if w.closeBtn.Clicked(gtx) && w.stage == wizDone {
-		a.w.Perform(system.ActionClose)
+		a.closeWindow()
 	}
 }
 

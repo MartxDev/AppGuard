@@ -51,7 +51,7 @@ func (a *App) toast(kind toastKind, title, body string) {
 	if len(a.toasts) > 4 {
 		a.toasts = a.toasts[len(a.toasts)-4:]
 	}
-	a.w.Invalidate()
+	a.invalidate()
 }
 
 func (a *App) layoutToasts(gtx C) {
@@ -296,7 +296,7 @@ func (p *palette) toggle(gtx C) {
 
 func (p *palette) close() {
 	p.open = false
-	p.a.w.Invalidate()
+	p.a.invalidate()
 }
 
 func (p *palette) filter() {

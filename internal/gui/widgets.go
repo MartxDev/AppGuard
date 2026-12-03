@@ -162,6 +162,9 @@ type btnOpts struct {
 
 // button dibuja un botón compacto al estilo Zed.
 func (a *App) button(gtx C, c *widget.Clickable, label string, o btnOpts) D {
+	if !o.full {
+		gtx.Constraints.Min = image.Point{} // tamaño natural salvo que se pida ancho completo
+	}
 	if o.disabled {
 		gtx = gtx.Disabled()
 	}

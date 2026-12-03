@@ -28,6 +28,7 @@ type demoBackend struct {
 	log     []string
 	procs   []demoProc
 	roots   safety.Roots
+	start   time.Time // base fija para que los eventos simulados no "rejuvenezcan"
 }
 
 type demoProc struct {
@@ -37,7 +38,7 @@ type demoProc struct {
 
 // NewDemo crea el backend de demostración.
 func NewDemo() Backend {
-	d := &demoBackend{dir: filepath.Join(os.TempDir(), "appguard-demo"), service: "no instalado"}
+	d := &demoBackend{dir: filepath.Join(os.TempDir(), "appguard-demo"), service: "no instalado", start: time.Now()}
 	d.roots = safety.DefaultRoots()
 	d.roots.Profiles = []string{`C:\Users\demo`}
 	add := func(n int, name, path, comp, prod, cmd string) {
@@ -54,7 +55,47 @@ func NewDemo() Backend {
 	add(3, "ShadyUpdate.exe", `C:\Users\demo\AppData\Local\ShadyToolbar\ShadyUpdate.exe`, "Shady Software Ltd", "Shady Toolbar", "")
 	add(1, "rundll32.exe", `C:\Windows\System32\rundll32.exe`, "Microsoft Corporation", "Microsoft® Windows® Operating System", `rundll32.exe "C:\ProgramData\ShadyToolbar\st.dll",Run`)
 	add(1, "Code.exe", `C:\Users\demo\AppData\Local\Programs\Microsoft VS Code\Code.exe`, "Microsoft Corporation", "Visual Studio Code", "")
+	d.seed()
 	return d
+}
+
+// seed crea una configuración de ejemplo la primera vez que se abre la demo.
+func (d *demoBackend) seed() {
+	if _, err := os.Stat(d.cfgPath()); err == nil {
+		return
+	}
+	_ = os.MkdirAll(d.dir, 0o755)
+	cfg := config.Default()
+	cfg.Targets = []config.Target{
+		{
+			ID: "fakeintrusive", DisplayName: "FakeIntrusive Test App", Publisher: "AppGuard Test", Enabled: true,
+			Action: config.ActionKill, CutPersistence: true, BlockIFEO: true,
+			ProcessRules:   []config.ProcessRule{{Name: "fk_*.exe"}, {Name: "fakehelper.exe", Path: `*\FakeIntrusive\*`}},
+			IFEONames:      []string{"fakehelper.exe"},
+			ScheduledTasks: []string{`\FakeIntrusiveUpdate`},
+			RunEntries: []config.RunEntry{{Key: `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, Name: "FakeIntrusive",
+				Value: `"C:\Users\demo\AppData\Local\FakeIntrusive\fakehelper.exe" --tray`}},
+			CreatedAt: d.start.Add(-72 * time.Hour),
+		},
+		{
+			ID: "shady-toolbar", DisplayName: "Shady Toolbar", Publisher: "Shady Software Ltd", Enabled: true,
+			Action: config.ActionRemove, CutPersistence: true, BlockIFEO: true, Tombstone: true,
+			ProcessRules: []config.ProcessRule{{Company: "Shady Software*"}, {Name: "rundll32.exe", CmdlineContains: `ShadyToolbar\st.dll`}},
+			Uninstall:    []config.UninstallEntry{{Key: `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\ShadyToolbar`, DisplayName: "Shady Toolbar Updater"}},
+			InstallDirs:  []string{`C:\ProgramData\ShadyToolbar`, `%LOCALAPPDATA%\ShadyToolbar`},
+			RegistryKeys: []string{`HKCU\Software\ShadySoftware`},
+			Services:     []string{"ShadyUpdateSvc"},
+			IFEONames:    []string{"ShadyUpdate.exe"},
+			CreatedAt:    d.start.Add(-48 * time.Hour),
+		},
+	}
+	_ = config.Save(d.cfgPath(), cfg)
+	st := &config.State{Targets: map[string]*config.TargetState{
+		"fakeintrusive": {Kills: 14, Enforcements: 3, LastDetected: d.start.Add(-3 * time.Hour), LastEnforce: d.start.Add(-3 * time.Hour)},
+		"shady-toolbar": {Kills: 5, Enforcements: 2, LastDetected: d.start.Add(-26 * time.Hour), LastEnforce: d.start.Add(-26 * time.Hour),
+			PendingReboot: []string{`C:\ProgramData\ShadyToolbar\st.dll`}},
+	}}
+	_ = config.SaveState(filepath.Join(d.dir, "state.json"), st)
 }
 
 func (d *demoBackend) IsDemo() bool { return true }
@@ -377,7 +418,7 @@ func (d *demoBackend) BlockedTail(int) ([]string, error) {
 }
 
 func (d *demoBackend) RecentEvents(n int) ([]events.Event, error) {
-	now := time.Now()
+	now := d.start
 	evs := []events.Event{
 		{Time: now.Add(-26 * time.Hour), Kind: events.KindRemoved, Target: "Shady Toolbar Updater", Detail: `programa instalado Shady Toolbar Updater; carpeta C:\ProgramData\ShadyToolbar`, Count: 2},
 		{Time: now.Add(-3 * time.Hour), Kind: events.KindKill, Target: "FakeIntrusive Test App", Detail: "fk_8812.exe, fk_1290.exe", Count: 2},

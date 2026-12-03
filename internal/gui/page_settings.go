@@ -298,7 +298,7 @@ func (v *settingsView) serviceCard(gtx C) D {
 					layout.Rigid(func(gtx C) D {
 						return a.button(gtx, &v.svcStop, "Detener", btnOpts{icon: icPause, disabled: busy || !running})
 					}),
-					layout.Flexed(1, func(gtx C) D { return D{} }),
+					layout.Flexed(1, fill),
 					layout.Rigid(func(gtx C) D {
 						return a.button(gtx, &v.svcRemove, "Quitar servicio", btnOpts{kind: btnGhost, disabled: busy || !installed})
 					}),

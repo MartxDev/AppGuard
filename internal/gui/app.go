@@ -18,6 +18,7 @@ import (
 	"gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
+	"gioui.org/io/system"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -131,13 +132,24 @@ type App struct {
 // Run abre la ventana y bloquea hasta que se cierra.
 func Run(opts Options) error {
 	app.ID = WindowClass
-	a := &App{b: opts.Backend, opts: opts, th: newTheme(), notify: config.DefaultNotifications(), svc: "…"}
-	a.w = new(app.Window)
+	a := newApp(opts, new(app.Window))
 	a.w.Option(
 		app.Title(brand.Name),
 		app.Size(unit.Dp(1240), unit.Dp(800)),
 		app.MinSize(unit.Dp(940), unit.Dp(600)),
 	)
+	go a.ticker()
+
+	errc := make(chan error, 1)
+	go func() { errc <- a.loop() }()
+	app.Main()
+	return <-errc
+}
+
+// newApp prepara el estado de la interfaz. w puede ser nil (renderizado sin
+// ventana, en los tests).
+func newApp(opts Options, w *app.Window) *App {
+	a := &App{b: opts.Backend, opts: opts, th: newTheme(), notify: config.DefaultNotifications(), svc: "…", w: w}
 	a.buildSections()
 	a.pal = newPalette(a)
 	if opts.Setup != nil {
@@ -155,12 +167,21 @@ func Run(opts Options) error {
 		a.askSelfUninstall()
 	}
 	a.refreshGlobal()
-	go a.ticker()
+	return a
+}
 
-	errc := make(chan error, 1)
-	go func() { errc <- a.loop() }()
-	app.Main()
-	return <-errc
+// invalidate pide un fotograma nuevo.
+func (a *App) invalidate() {
+	if a.w != nil {
+		a.invalidate()
+	}
+}
+
+// closeWindow cierra la ventana (al terminar la instalación o desinstalación).
+func (a *App) closeWindow() {
+	if a.w != nil {
+		a.w.Perform(system.ActionClose)
+	}
 }
 
 func (a *App) buildSections() {
@@ -209,7 +230,7 @@ func (a *App) post(f func()) {
 	a.mu.Lock()
 	a.posts = append(a.posts, f)
 	a.mu.Unlock()
-	a.w.Invalidate()
+	a.invalidate()
 }
 
 func (a *App) drain() {
@@ -239,7 +260,7 @@ func (a *App) async(work func() func()) {
 		if done != nil {
 			a.post(done)
 		} else {
-			a.w.Invalidate()
+			a.invalidate()
 		}
 	}()
 }
@@ -377,7 +398,7 @@ func (a *App) showTop() {
 	if sh, ok := a.section().top().(shower); ok {
 		sh.OnShow()
 	}
-	a.w.Invalidate()
+	a.invalidate()
 }
 
 // ---------------------------------------------------------------------------
@@ -504,31 +525,35 @@ func (a *App) titleBar(gtx C) D {
 	if len(a.crumbs) < len(s.stack) {
 		a.crumbs = make([]widget.Clickable, len(s.stack)+4)
 	}
-	return layout.Inset{Left: 12, Right: 10}.Layout(gtx, func(gtx C) D {
-		return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-			layout.Rigid(logoW(20)),
-			layout.Rigid(spacer(8, 0)),
-			layout.Rigid(a.bold(brand.Name, sizeBody, colText)),
-			layout.Rigid(spacer(14, 0)),
-			layout.Rigid(func(gtx C) D {
-				if len(s.stack) <= 1 {
-					return D{}
-				}
-				return layout.Inset{Right: 6}.Layout(gtx, func(gtx C) D {
-					return a.button(gtx, &a.backBtn, "", btnOpts{kind: btnGhost, icon: icArrowL, small: true})
-				})
-			}),
-			layout.Flexed(1, func(gtx C) D { return a.breadcrumbs(gtx, s) }),
-			layout.Rigid(func(gtx C) D {
-				if !a.b.IsDemo() {
-					return D{}
-				}
-				return layout.Inset{Right: 10}.Layout(gtx, func(gtx C) D {
-					return a.pill(gtx, "DEMO · no cambia nada", colWarning)
-				})
-			}),
-			layout.Rigid(a.paletteButton),
-		)
+	gtx.Constraints.Min.X = gtx.Constraints.Max.X
+	// Center pone a cero los mínimos: centra en vertical sin estirar a los hijos.
+	return layout.Center.Layout(gtx, func(gtx C) D {
+		return layout.Inset{Left: 12, Right: 10}.Layout(gtx, func(gtx C) D {
+			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(logoW(20)),
+				layout.Rigid(spacer(8, 0)),
+				layout.Rigid(a.bold(brand.Name, sizeBody, colText)),
+				layout.Rigid(spacer(14, 0)),
+				layout.Rigid(func(gtx C) D {
+					if len(s.stack) <= 1 {
+						return D{}
+					}
+					return layout.Inset{Right: 6}.Layout(gtx, func(gtx C) D {
+						return a.button(gtx, &a.backBtn, "", btnOpts{kind: btnGhost, icon: icArrowL, small: true})
+					})
+				}),
+				layout.Flexed(1, func(gtx C) D { return a.breadcrumbs(gtx, s) }),
+				layout.Rigid(func(gtx C) D {
+					if !a.b.IsDemo() {
+						return D{}
+					}
+					return layout.Inset{Right: 10}.Layout(gtx, func(gtx C) D {
+						return a.pill(gtx, "DEMO · no cambia nada", colWarning)
+					})
+				}),
+				layout.Rigid(a.paletteButton),
+			)
+		})
 	})
 }
 
@@ -700,34 +725,38 @@ func (a *App) statusBar(gtx C) D {
 	h := gtx.Dp(26)
 	gtx.Constraints.Min.Y, gtx.Constraints.Max.Y = h, h
 	paint.FillShape(gtx.Ops, colChrome, clip.Rect{Max: image.Pt(gtx.Constraints.Max.X, h)}.Op())
-	return layout.Inset{Left: 12, Right: 12}.Layout(gtx, func(gtx C) D {
-		item := func(ic iconName, col colorName, s string) layout.FlexChild {
-			return layout.Rigid(func(gtx C) D {
-				return layout.Inset{Right: 16}.Layout(gtx, func(gtx C) D {
-					return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-						layout.Rigid(iconW(ic, 12, col.c())),
-						layout.Rigid(spacer(5, 0)),
-						layout.Rigid(a.label(s, sizeXS, colMuted)),
-					)
+	gtx.Constraints.Min.X = gtx.Constraints.Max.X
+	return layout.Center.Layout(gtx, func(gtx C) D {
+		gtx.Constraints.Min.X = gtx.Constraints.Max.X
+		return layout.Inset{Left: 12, Right: 12}.Layout(gtx, func(gtx C) D {
+			item := func(ic iconName, col colorName, s string) layout.FlexChild {
+				return layout.Rigid(func(gtx C) D {
+					return layout.Inset{Right: 16}.Layout(gtx, func(gtx C) D {
+						return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+							layout.Rigid(iconW(ic, 12, col.c())),
+							layout.Rigid(spacer(5, 0)),
+							layout.Rigid(a.label(s, sizeXS, colMuted)),
+						)
+					})
 				})
-			})
-		}
-		notif := "Avisos activados"
-		nic := icBell
-		if !a.notify.Enabled {
-			notif, nic = "Avisos desactivados", icBellOff
-		}
-		apps := fmt.Sprintf("%d apps vigiladas", a.nTargets)
-		if a.nTargets == 1 {
-			apps = "1 app vigilada"
-		}
-		return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-			item(icPower, svcColor(a.svc), "Servicio "+a.svc),
-			item(icShield, cnMuted, apps),
-			layout.Flexed(1, func(gtx C) D { return D{Size: image.Pt(gtx.Constraints.Min.X, 0)} }),
-			item(nic, cnMuted, notif),
-			layout.Rigid(a.label(versionLabel(a.opts.Version), sizeXS, colPlaceholder)),
-		)
+			}
+			notif := "Avisos activados"
+			nic := icBell
+			if !a.notify.Enabled {
+				notif, nic = "Avisos desactivados", icBellOff
+			}
+			apps := fmt.Sprintf("%d apps vigiladas", a.nTargets)
+			if a.nTargets == 1 {
+				apps = "1 app vigilada"
+			}
+			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+				item(icPower, svcColor(a.svc), "Servicio "+a.svc),
+				item(icShield, cnMuted, apps),
+				layout.Flexed(1, func(gtx C) D { return D{Size: image.Pt(gtx.Constraints.Min.X, 0)} }),
+				item(nic, cnMuted, notif),
+				layout.Rigid(a.label(versionLabel(a.opts.Version), sizeXS, colPlaceholder)),
+			)
+		})
 	})
 }
 

@@ -93,3 +93,30 @@ func TestPlural(t *testing.T) {
 		t.Fatal("plural")
 	}
 }
+
+func TestParseIcon(t *testing.T) {
+	cmds := parseIcon("M3 10 L12 3 H21 Z O 12 12 10 A 1 2 3 -55 235")
+	ops := ""
+	for _, c := range cmds {
+		ops += string(c.op)
+	}
+	if ops != "MLHZOA" {
+		t.Fatalf("órdenes: %q", ops)
+	}
+	if len(cmds[0].args) != 2 || cmds[0].args[0] != 3 || len(cmds[4].args) != 3 || cmds[5].args[3] != -55 {
+		t.Fatalf("argumentos: %+v", cmds)
+	}
+	// Todos los iconos deben tener órdenes con el nº de argumentos correcto.
+	need := map[byte]int{'M': 2, 'L': 2, 'H': 1, 'V': 1, 'C': 6, 'Z': 0, 'O': 3, 'A': 5}
+	for _, ic := range []iconName{icHome, icShield, icBan, icTrash, icActivity, icSliders, icSearch, icPlus, icCheck, icX,
+		icChevR, icChevL, icChevD, icPlay, icPause, icRefresh, icBell, icBellOff, icPackage, icCPU, icCode, icFolder,
+		icAlert, icInfo, icPower, icTerminal, icExternal, icDownload, icEye, icFile, icUnlock, icEdit, icArrowL,
+		icMonitor, icKey, icLayers, icCommand, icClock, icZap, icList, icLogOut} {
+		for _, c := range parseIcon(ic) {
+			n := need[c.op]
+			if (n == 0 && len(c.args) != 0) || (n > 0 && (len(c.args) == 0 || len(c.args)%n != 0)) {
+				t.Errorf("icono %q: orden %c con %d argumentos", ic, c.op, len(c.args))
+			}
+		}
+	}
+}

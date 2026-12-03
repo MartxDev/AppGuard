@@ -115,3 +115,6 @@ func (a *App) commands() []*command {
 	}
 	return cs
 }
+
+// fill ocupa todo el espacio flexible (empuja lo siguiente al extremo).
+func fill(gtx C) D { return D{Size: image.Pt(gtx.Constraints.Max.X, gtx.Constraints.Min.Y)} }
