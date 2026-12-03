@@ -1,0 +1,173 @@
+package gui
+
+import (
+	"image/color"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+
+	"gioui.org/font"
+	"gioui.org/font/gofont"
+	"gioui.org/font/opentype"
+	"gioui.org/text"
+	"gioui.org/unit"
+	"gioui.org/widget/material"
+)
+
+// Paleta inspirada en el tema "One Dark" de Zed.
+var (
+	colBg           = rgb(0x282c33) // fondo del contenido
+	colSurface      = rgb(0x2f343e) // paneles, barra lateral, tarjetas
+	colChrome       = rgb(0x3b414d) // barra de título y de estado
+	colElevated     = rgb(0x30353f) // diálogos, paleta, toasts
+	colBorder       = rgb(0x464b57)
+	colBorderSoft   = rgb(0x363c46)
+	colElement      = rgb(0x2e343e)
+	colHover        = rgb(0x363c46)
+	colSelected     = rgb(0x454a56)
+	colText         = rgb(0xdce0e5)
+	colMuted        = rgb(0xa9afbc)
+	colPlaceholder  = rgb(0x7e8494)
+	colAccent       = rgb(0x74ade8)
+	colAccentStrong = rgb(0x5b9bf0)
+	colSuccess      = rgb(0xa1c181)
+	colWarning      = rgb(0xdec184)
+	colError        = rgb(0xd07277)
+	colInfo         = rgb(0x74ade8)
+	colShadow       = color.NRGBA{A: 0x70}
+	colScrim        = color.NRGBA{R: 0x10, G: 0x12, B: 0x16, A: 0xa0}
+)
+
+func rgb(v uint32) color.NRGBA {
+	return color.NRGBA{R: uint8(v >> 16), G: uint8(v >> 8), B: uint8(v), A: 0xff}
+}
+
+func alpha(c color.NRGBA, a uint8) color.NRGBA { c.A = a; return c }
+
+// Tipografía.
+const (
+	faceUI   = font.Typeface("UI")
+	faceMono = font.Typeface("Mono")
+)
+
+var (
+	sizeXS    = unit.Sp(11)
+	sizeSmall = unit.Sp(12)
+	sizeBody  = unit.Sp(13)
+	sizeLarge = unit.Sp(15)
+	sizeH2    = unit.Sp(18)
+	sizeH1    = unit.Sp(24)
+	sizeHero  = unit.Sp(30)
+)
+
+// newTheme crea el tema con las fuentes del sistema (Segoe UI y Cascadia
+// Mono/Consolas en Windows) y Go Font como reserva para cualquier glifo.
+func newTheme() *material.Theme {
+	th := material.NewTheme()
+	th.Shaper = text.NewShaper(text.NoSystemFonts(), text.WithCollection(loadFonts()))
+	th.Face = faceUI
+	th.TextSize = sizeBody
+	th.Palette = material.Palette{Bg: colBg, Fg: colText, ContrastBg: colAccent, ContrastFg: rgb(0x14171c)}
+	return th
+}
+
+type fontFile struct {
+	file   string
+	face   font.Typeface
+	weight font.Weight
+	style  font.Style
+}
+
+func loadFonts() []font.FontFace {
+	var out []font.FontFace
+	if runtime.GOOS == "windows" {
+		dir := filepath.Join(os.Getenv("WINDIR"), "Fonts")
+		if os.Getenv("WINDIR") == "" {
+			dir = `C:\Windows\Fonts`
+		}
+		files := []fontFile{
+			{"segoeui.ttf", faceUI, font.Normal, font.Regular},
+			{"seguisb.ttf", faceUI, font.SemiBold, font.Regular},
+			{"segoeuib.ttf", faceUI, font.Bold, font.Regular},
+			{"segoeuii.ttf", faceUI, font.Normal, font.Italic},
+			{"seguisym.ttf", "Symbols", font.Normal, font.Regular}, // reserva para ✓, →…
+		}
+		mono := []fontFile{{"CascadiaMono.ttf", faceMono, font.Normal, font.Regular}, {"consola.ttf", faceMono, font.Normal, font.Regular}}
+		for _, f := range files {
+			out = append(out, parseFont(filepath.Join(dir, f.file), f)...)
+		}
+		for _, f := range mono {
+			if ff := parseFont(filepath.Join(dir, f.file), f); len(ff) > 0 {
+				out = append(out, ff...)
+				break
+			}
+		}
+	}
+	// Reserva: Go Font (embebida). Si no hay fuentes del sistema, pasa a ser
+	// la principal; si las hay, solo cubre glifos que falten.
+	hasUI, hasMono := false, false
+	for _, f := range out {
+		hasUI = hasUI || f.Font.Typeface == faceUI
+		hasMono = hasMono || f.Font.Typeface == faceMono
+	}
+	for _, f := range gofont.Collection() {
+		fam := string(f.Font.Typeface)
+		if strings.Contains(fam, "Smallcaps") {
+			continue
+		}
+		mono := strings.Contains(fam, "Mono")
+		switch {
+		case mono && !hasMono:
+			f.Font.Typeface = faceMono
+		case !mono && !hasUI:
+			f.Font.Typeface = faceUI
+		default:
+			f.Font.Typeface = "GoFallback"
+		}
+		out = append(out, f)
+	}
+	return out
+}
+
+func parseFont(path string, f fontFile) []font.FontFace {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	faces, err := opentype.ParseCollection(b)
+	if err != nil || len(faces) == 0 {
+		return nil
+	}
+	ff := faces[0]
+	ff.Font = font.Font{Typeface: f.face, Weight: f.weight, Style: f.style}
+	return []font.FontFace{ff}
+}
+
+// colorName permite pasar colores semánticos sin repetir la paleta.
+type colorName int
+
+const (
+	cnMuted colorName = iota
+	cnSuccess
+	cnWarning
+	cnError
+	cnAccent
+	cnText
+)
+
+func (c colorName) c() color.NRGBA {
+	switch c {
+	case cnSuccess:
+		return colSuccess
+	case cnWarning:
+		return colWarning
+	case cnError:
+		return colError
+	case cnAccent:
+		return colAccent
+	case cnText:
+		return colText
+	}
+	return colMuted
+}

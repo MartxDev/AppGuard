@@ -13,7 +13,14 @@ const usage = `AppGuard %s — vigila, finaliza, desinstala a fondo y bloquea ap
 
 Uso:
   appguard                         Abre la interfaz (pide permisos de administrador).
-  appguard ui [--demo]             Igual; --demo usa datos simulados y no cambia nada.
+  appguard ui [--demo] [--tui] [--page inicio|targets|block|uninstall|activity|settings]
+                                   Igual; --demo usa datos simulados y no cambia nada,
+                                   --tui abre la interfaz de texto en la consola.
+  appguard setup [--quiet] [--no-desktop] [--no-tray]
+                                   Instala AppGuard en Program Files (sin --quiet, con asistente).
+  appguard uninstall-app [--quiet] [--keep-data]
+                                   Desinstala AppGuard por completo (lo usa Windows).
+  appguard tray                    Icono de la bandeja y avisos (se inicia con la sesión).
   appguard install                 Instala o actualiza el servicio y lo inicia.
   appguard uninstall [--purge]     Quita el servicio; --purge también quita bloqueos y datos.
   appguard start | stop | status   Controla el servicio.

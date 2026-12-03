@@ -12,6 +12,7 @@ import (
 	"appguard/internal/core"
 	"appguard/internal/discover"
 	"appguard/internal/enforce"
+	"appguard/internal/events"
 	"appguard/internal/inventory"
 	"appguard/internal/logx"
 	"appguard/internal/safety"
@@ -160,3 +161,7 @@ func (Backend) NotifyService() error { return service.NotifyReload() }
 func (Backend) LogTail(n int) ([]string, error) { return logx.Tail(config.LogPath(), n) }
 
 func (Backend) BlockedTail(n int) ([]string, error) { return logx.Tail(service.BlockedLogPath(), n) }
+
+func (Backend) RecentEvents(n int) ([]events.Event, error) {
+	return core.MergeEvents(events.Recent(config.EventsPath(), n), config.BlockedLogPath(), n), nil
+}

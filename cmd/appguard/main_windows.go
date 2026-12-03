@@ -18,10 +18,10 @@ import (
 	"appguard/internal/app"
 	"appguard/internal/config"
 	"appguard/internal/enforce"
+	"appguard/internal/gui"
 	"appguard/internal/logx"
 	"appguard/internal/service"
 	"appguard/internal/tray"
-	"appguard/internal/tui"
 	"appguard/internal/winutil"
 )
 
@@ -29,7 +29,7 @@ func needsAdmin(cmd string, args []string) bool {
 	switch cmd {
 	case "ui":
 		return !hasFlag(args, "--demo")
-	case "install", "uninstall", "start", "stop", "apply", "unblock":
+	case "install", "uninstall", "start", "stop", "apply", "unblock", "setup", "uninstall-app":
 		return true
 	case "run":
 		return !service.IsService()
@@ -50,17 +50,30 @@ func run(cmd string, args []string) int {
 	case "tray":
 		return trayAgent()
 	}
+	console := consoleCmd(cmd, args)
+	// Si la interfaz ya está abierta, se trae al frente (sin pedir UAC otra vez).
+	if cmd == "ui" && !console && !hasFlag(args, "--fresh") && gui.FocusExisting() {
+		return 0
+	}
 	pause := hasFlag(args, "--pause")
 	if needsAdmin(cmd, args) && !winutil.IsElevated() {
 		relaunch := append([]string{cmd}, args...)
-		if cmd != "ui" && !pause {
+		if console && !pause {
 			relaunch = append(relaunch, "--pause")
 		}
 		if err := winutil.RelaunchElevated(relaunch); err != nil {
-			fmt.Fprintln(os.Stderr, "Hacen falta permisos de administrador:", err)
+			if console {
+				ensureConsole(false)
+				fmt.Fprintln(os.Stderr, "Hacen falta permisos de administrador:", err)
+			} else {
+				messageBox("AppGuard necesita permisos de administrador para vigilar y bloquear apps.\n\n"+err.Error(), true)
+			}
 			return 1
 		}
 		return 0
+	}
+	if console && ensureConsole(cmd == "ui") {
+		pause = true
 	}
 	code := dispatch(cmd, args)
 	if pause {
@@ -80,11 +93,11 @@ func dispatch(cmd string, args []string) int {
 	}
 	switch cmd {
 	case "ui":
-		var b tui.Backend = app.Backend{}
-		if hasFlag(args, "--demo") {
-			b = tui.NewDemo()
-		}
-		return fail(tui.Run(b))
+		return ui(args)
+	case "setup":
+		return setupCmd(args)
+	case "uninstall-app":
+		return uninstallApp(args)
 	case "install":
 		return fail(service.Install(os.Stdout))
 	case "uninstall":

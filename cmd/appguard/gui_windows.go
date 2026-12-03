@@ -1,0 +1,232 @@
+//go:build windows
+
+package main
+
+import (
+	"bytes"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"strings"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+
+	"appguard/internal/app"
+	"appguard/internal/brand"
+	"appguard/internal/config"
+	"appguard/internal/core"
+	"appguard/internal/gui"
+	"appguard/internal/setup"
+	"appguard/internal/tui"
+)
+
+// El ejecutable se compila como aplicación de ventanas (-H windowsgui) para
+// que la interfaz, la bandeja y el bloqueo IFEO no abran una consola. Los
+// comandos de texto se enganchan a la consola desde la que se lanzaron, o
+// abren una propia.
+
+var (
+	procAttachConsole = kernel32.NewProc("AttachConsole")
+	procAllocConsole  = kernel32.NewProc("AllocConsole")
+	procMessageBox    = user32.NewProc("MessageBoxW")
+)
+
+const attachParentProcess = ^uintptr(0) // (DWORD)-1
+
+// consoleCmd indica si el comando escribe en consola.
+func consoleCmd(cmd string, args []string) bool {
+	switch cmd {
+	case "tray", "blocked":
+		return false
+	case "ui":
+		return hasFlag(args, "--tui")
+	case "uninstall-app", "setup":
+		return hasFlag(args, "--quiet", "/quiet", "-q")
+	}
+	return true
+}
+
+func stdValid(f *os.File) bool {
+	if f == nil {
+		return false
+	}
+	h := windows.Handle(f.Fd())
+	if h == 0 || h == windows.InvalidHandle {
+		return false
+	}
+	t, err := windows.GetFileType(h)
+	return err == nil && t != windows.FILE_TYPE_UNKNOWN
+}
+
+// ensureConsole prepara stdin/stdout/stderr. Devuelve true si ha creado una
+// consola nueva (y entonces conviene esperar a Enter antes de cerrarla).
+func ensureConsole(forceNew bool) bool {
+	if h, _, _ := procGetConsoleWn.Call(); h != 0 {
+		return false // compilado como aplicación de consola o ya enganchado
+	}
+	if !forceNew && stdValid(os.Stdout) {
+		return false // salida redirigida a un archivo o tubería
+	}
+	created := false
+	if forceNew {
+		r, _, _ := procAllocConsole.Call()
+		created = r != 0
+	} else if r, _, _ := procAttachConsole.Call(attachParentProcess); r == 0 {
+		r, _, _ := procAllocConsole.Call()
+		created = r != 0
+	}
+	if out, err := os.OpenFile("CONOUT$", os.O_RDWR, 0); err == nil {
+		os.Stdout, os.Stderr = out, out
+		_ = windows.SetStdHandle(windows.STD_OUTPUT_HANDLE, windows.Handle(out.Fd()))
+		_ = windows.SetStdHandle(windows.STD_ERROR_HANDLE, windows.Handle(out.Fd()))
+	}
+	if in, err := os.OpenFile("CONIN$", os.O_RDWR, 0); err == nil {
+		os.Stdin = in
+		_ = windows.SetStdHandle(windows.STD_INPUT_HANDLE, windows.Handle(in.Fd()))
+	}
+	if !created {
+		fmt.Println() // la consola del padre ya mostró el prompt
+	}
+	return created
+}
+
+// messageBox muestra un error cuando no hay consola donde escribirlo.
+func messageBox(text string, isErr bool) {
+	t, _ := windows.UTF16PtrFromString(text)
+	c, _ := windows.UTF16PtrFromString(brand.Name)
+	flags := uintptr(0x40) // MB_ICONINFORMATION
+	if isErr {
+		flags = 0x10 // MB_ICONERROR
+	}
+	_, _, _ = procMessageBox.Call(0, uintptr(unsafe.Pointer(t)), uintptr(unsafe.Pointer(c)), flags)
+}
+
+func flagValue(args []string, name string) string {
+	for i, a := range args {
+		if strings.EqualFold(a, name) && i+1 < len(args) {
+			return args[i+1]
+		}
+		if v, ok := strings.CutPrefix(a, name+"="); ok {
+			return v
+		}
+	}
+	return ""
+}
+
+// ui abre la interfaz gráfica (o la de texto con --tui).
+func ui(args []string) int {
+	demo := hasFlag(args, "--demo")
+	var b core.Backend = app.Backend{}
+	if demo {
+		b = core.NewDemo()
+	}
+	if hasFlag(args, "--tui") {
+		if err := tui.Run(b); err != nil {
+			fmt.Fprintln(os.Stderr, "Error:", err)
+			return 1
+		}
+		return 0
+	}
+	opts := gui.Options{Backend: b, Version: version, Page: flagValue(args, "--page")}
+	if !demo {
+		setup.CleanupOldCopies()
+		opts.Setup = setupAdapter{}
+	}
+	opts.ConfirmUninstall = hasFlag(args, "--uninstall")
+	if err := gui.Run(opts); err != nil {
+		messageBox("La interfaz se cerró por un error:\n\n"+firstLine(err.Error()), true)
+		logCrash(err)
+		return 1
+	}
+	return 0
+}
+
+func firstLine(s string) string {
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		return s[:i]
+	}
+	return s
+}
+
+func logCrash(err error) {
+	p := config.LogDir() + `\ui-crash.log`
+	if f, e := os.OpenFile(p, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); e == nil {
+		fmt.Fprintf(f, "%s\r\n\r\n", err)
+		f.Close()
+	}
+}
+
+// setupCmd instala AppGuard sin interfaz (--quiet) o abre el asistente.
+func setupCmd(args []string) int {
+	if !hasFlag(args, "--quiet", "/quiet", "-q") {
+		return ui(append(args, "--fresh"))
+	}
+	opts := setup.DefaultOptions(version)
+	opts.DesktopShortcut = !hasFlag(args, "--no-desktop")
+	opts.TrayAtLogon = !hasFlag(args, "--no-tray")
+	opts.StartTrayNow = opts.TrayAtLogon
+	if err := setup.Install(opts, os.Stdout); err != nil {
+		fmt.Fprintln(os.Stderr, "Error:", err)
+		return 1
+	}
+	return 0
+}
+
+// uninstallApp es lo que ejecuta "Aplicaciones instaladas" de Windows.
+func uninstallApp(args []string) int {
+	if !hasFlag(args, "--quiet", "/quiet", "-q") {
+		return ui([]string{"--page", "settings", "--uninstall", "--fresh"})
+	}
+	err := setup.Uninstall(setup.UninstallOptions{KeepData: hasFlag(args, "--keep-data")}, unblockAll, os.Stdout)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "Error:", err)
+		return 1
+	}
+	return 0
+}
+
+func unblockAll(out io.Writer) error {
+	var buf bytes.Buffer
+	err := app.UnblockAll(&buf)
+	_, _ = io.Copy(out, &buf)
+	return err
+}
+
+// setupAdapter conecta internal/setup con la interfaz.
+type setupAdapter struct{}
+
+func (setupAdapter) Info() gui.SetupInfo {
+	i := setup.Current()
+	return gui.SetupInfo{Installed: i.Installed, Version: i.Version, Dir: i.Dir, RunningFrom: i.RunningFrom, TrayAtLogon: i.TrayAtLogon, Desktop: i.Desktop}
+}
+
+func (setupAdapter) Install(o gui.SetupOptions, out io.Writer) error {
+	return setup.Install(setup.Options{Version: version, DesktopShortcut: o.Desktop, TrayAtLogon: o.Tray, StartTrayNow: o.Tray}, out)
+}
+
+func (setupAdapter) Uninstall(keepData bool, out io.Writer) error {
+	return setup.Uninstall(setup.UninstallOptions{KeepData: keepData}, unblockAll, out)
+}
+
+func (setupAdapter) SetTrayAtLogon(on bool) error {
+	if err := setup.SetTrayAtLogon(on); err != nil {
+		return err
+	}
+	if !on {
+		setup.StopTrayAgents()
+		return nil
+	}
+	exe := config.InstalledExe()
+	if _, err := os.Stat(exe); err != nil {
+		exe, _ = os.Executable()
+	}
+	return setup.StartTrayForUser(exe)
+}
+
+func (setupAdapter) LaunchInstalled() error {
+	c := exec.Command(config.InstalledExe(), "ui", "--fresh")
+	c.Dir = config.InstallDir()
+	return c.Start()
+}

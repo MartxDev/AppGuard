@@ -277,9 +277,9 @@ func stopTrayAgents(self string) int {
 func StopTrayAgents() int { self, _ := os.Executable(); return stopTrayAgents(self) }
 
 var (
-	advapi32                     = windows.NewLazySystemDLL("advapi32.dll")
-	procCreateProcessWithTokenW  = advapi32.NewProc("CreateProcessWithTokenW")
-	errNoShell                   = errors.New("no se encontró el Explorador de la sesión")
+	advapi32                    = windows.NewLazySystemDLL("advapi32.dll")
+	procCreateProcessWithTokenW = advapi32.NewProc("CreateProcessWithTokenW")
+	errNoShell                  = errors.New("no se encontró el Explorador de la sesión")
 )
 
 // StartTrayForUser lanza el agente de la bandeja SIN privilegios en la sesión
@@ -400,7 +400,9 @@ func removeInstallDirLater() {
 	}
 	_ = winutil.DeleteOnReboot(config.InstalledExe())
 	_ = winutil.DeleteOnReboot(dir)
-	script := fmt.Sprintf(`/c ping -n 4 127.0.0.1 >nul & rd /s /q "%s"`, dir)
+	// Reintenta cada segundo durante 10 minutos: la interfaz puede seguir
+	// abierta mostrando el resultado hasta que el usuario la cierre.
+	script := fmt.Sprintf(`/c for /l %%i in (1,1,600) do @if exist "%[1]s" (rd /s /q "%[1]s" 2>nul & ping -n 2 127.0.0.1 >nul)`, dir)
 	c := exec.Command(winutil.System32("cmd.exe"))
 	c.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CmdLine: `cmd.exe ` + script,
 		CreationFlags: windows.CREATE_NO_WINDOW | windows.DETACHED_PROCESS | windows.CREATE_NEW_PROCESS_GROUP}

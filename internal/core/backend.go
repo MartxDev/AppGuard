@@ -5,6 +5,7 @@ package core
 
 import (
 	"appguard/internal/config"
+	"appguard/internal/events"
 	"appguard/internal/inventory"
 	"appguard/internal/logx"
 )
@@ -52,4 +53,7 @@ type Backend interface {
 	NotifyService() error
 	LogTail(n int) ([]string, error)
 	BlockedTail(n int) ([]string, error)
+	// RecentEvents devuelve lo último que ha hecho el servicio (y los
+	// intentos de abrir apps bloqueadas), del más antiguo al más reciente.
+	RecentEvents(n int) ([]events.Event, error)
 }

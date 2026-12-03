@@ -11,6 +11,7 @@ import (
 
 	"appguard/internal/config"
 	"appguard/internal/discover"
+	"appguard/internal/events"
 	"appguard/internal/inventory"
 	"appguard/internal/logx"
 	"appguard/internal/rules"
@@ -373,4 +374,18 @@ func (d *demoBackend) LogTail(n int) ([]string, error) {
 
 func (d *demoBackend) BlockedTail(int) ([]string, error) {
 	return []string{time.Now().Add(-time.Hour).Format("2006-01-02 15:04:05") + ` bloqueado C:\Program Files\FakeIntrusive\bin\fk_8812.exe (usuario PC\demo)`}, nil
+}
+
+func (d *demoBackend) RecentEvents(n int) ([]events.Event, error) {
+	now := time.Now()
+	evs := []events.Event{
+		{Time: now.Add(-26 * time.Hour), Kind: events.KindRemoved, Target: "Shady Toolbar Updater", Detail: `programa instalado Shady Toolbar Updater; carpeta C:\ProgramData\ShadyToolbar`, Count: 2},
+		{Time: now.Add(-3 * time.Hour), Kind: events.KindKill, Target: "FakeIntrusive Test App", Detail: "fk_8812.exe, fk_1290.exe", Count: 2},
+		{Time: now.Add(-time.Hour), Kind: events.KindBlocked, Target: "FakeIntrusive Test App", Detail: "fk_8812.exe", Count: 1},
+		{Time: now.Add(-12 * time.Minute), Kind: events.KindKill, Target: "CoolPDF Reader 4.2", Detail: "coolpdf.exe", Count: 1},
+	}
+	if len(evs) > n {
+		evs = evs[len(evs)-n:]
+	}
+	return evs, nil
 }
