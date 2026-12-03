@@ -52,7 +52,15 @@ jobs:
       - name: Pruebas de extremo a extremo con fakeintrusive
         env:
           APPGUARD_E2E: "1"
-        run: go test -tags e2e -count=1 -v -timeout 15m ./internal/e2e
+        run: |
+          set -o pipefail
+          go test -tags e2e -count=1 -v -timeout 15m ./internal/e2e 2>&1 | tee e2e.log
+      - name: Resumen del fallo
+        if: failure()
+        run: |
+          # Las líneas importantes como anotación (se ven sin abrir el registro).
+          msg=$(grep -E -- '--- FAIL|e2e_windows_test.go|panic|Error|error' e2e.log | tail -n 40 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+          echo "::error title=e2e::$msg"
       - name: Registros de AppGuard
         if: always()
         run: |
