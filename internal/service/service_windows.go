@@ -22,6 +22,7 @@ import (
 	"appguard/internal/config"
 	"appguard/internal/engine"
 	"appguard/internal/logx"
+	"appguard/internal/update"
 	"appguard/internal/winutil"
 	"appguard/internal/wpath"
 )
@@ -47,6 +48,7 @@ func (h *handler) Execute(_ []string, r <-chan svc.ChangeRequest, s chan<- svc.S
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- eng.Run(ctx) }()
+	go update.RunLoop(ctx, log, eng.Emit) // actualizaciones desde GitHub
 	s <- svc.Status{State: svc.Running, Accepts: accepts}
 	for {
 		select {

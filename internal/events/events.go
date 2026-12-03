@@ -29,7 +29,14 @@ const (
 	KindBlocked Kind = "blocked"
 	// KindRemoved: se detectó una reinstalación o restos y se eliminaron.
 	KindRemoved Kind = "removed"
+	// KindUpdateAvailable: hay una versión nueva de AppGuard (Detail = versión).
+	KindUpdateAvailable Kind = "update"
+	// KindUpdated: AppGuard se ha actualizado (Detail = versión instalada).
+	KindUpdated Kind = "updated"
 )
+
+// IsUpdate indica si el evento es sobre las actualizaciones de AppGuard.
+func (k Kind) IsUpdate() bool { return k == KindUpdateAvailable || k == KindUpdated }
 
 // Event es una línea de events.jsonl.
 type Event struct {
@@ -54,6 +61,10 @@ func (e Event) Title() string {
 		return "Ejecución bloqueada"
 	case KindRemoved:
 		return name + " se ha eliminado de nuevo"
+	case KindUpdateAvailable:
+		return "Hay una versión nueva de AppGuard"
+	case KindUpdated:
+		return "AppGuard se ha actualizado"
 	}
 	return "AppGuard"
 }
@@ -81,6 +92,10 @@ func (e Event) Body() string {
 		return clip(fmt.Sprintf("Se impidió abrir %s (%d intentos).", what, n), 200)
 	case KindRemoved:
 		return clip("Se detectó de nuevo en el equipo y se eliminó: "+e.Detail, 200)
+	case KindUpdateAvailable:
+		return clip("La versión "+e.Detail+" está disponible. Haz clic para actualizar.", 200)
+	case KindUpdated:
+		return clip("Ahora tienes la versión "+e.Detail+".", 200)
 	}
 	return clip(e.Detail, 200)
 }

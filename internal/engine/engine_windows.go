@@ -457,6 +457,10 @@ func (e *Engine) handle(r request) {
 }
 
 // emit publica un evento para el agente de avisos (sin bloquear el motor).
+// Emit publica un evento para la bandeja y la interfaz (lo usa también el
+// actualizador del servicio).
+func (e *Engine) Emit(ev events.Event) { e.emit(ev) }
+
 func (e *Engine) emit(ev events.Event) {
 	if err := e.events.Append(ev); err != nil {
 		e.log.Debugf("no se pudo escribir el evento: %v", err)

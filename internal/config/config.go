@@ -178,7 +178,33 @@ type Config struct {
 	AggressiveSeconds    int            `json:"aggressiveSeconds"`
 	FullCheckMinutes     int            `json:"fullCheckMinutes"`
 	Notifications        *Notifications `json:"notifications,omitempty"`
+	Updates              *Updates       `json:"updates,omitempty"`
 	Targets              []Target       `json:"targets"`
+}
+
+// Updates controla las actualizaciones automáticas desde GitHub Releases.
+type Updates struct {
+	// AutoCheck: el servicio busca versiones nuevas periódicamente.
+	AutoCheck bool `json:"autoCheck"`
+	// AutoInstall: si hay una, la descarga, la verifica y la instala solo.
+	AutoInstall bool `json:"autoInstall"`
+	// Prerelease: incluir versiones preliminares (marcadas así en GitHub).
+	Prerelease bool `json:"prerelease,omitempty"`
+}
+
+// DefaultUpdates busca e instala las actualizaciones automáticamente.
+func DefaultUpdates() Updates { return Updates{AutoCheck: true, AutoInstall: true} }
+
+// UpdatePrefs devuelve los ajustes de actualización (por defecto, automáticas).
+func (c *Config) UpdatePrefs() Updates {
+	if c == nil || c.Updates == nil {
+		return DefaultUpdates()
+	}
+	u := *c.Updates
+	if !u.AutoCheck {
+		u.AutoInstall = false // sin buscar no se puede instalar
+	}
+	return u
 }
 
 // Notify devuelve los ajustes de avisos (por defecto, todos activos).

@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"strings"
+
+	"appguard/internal/update"
 )
 
 var version = "dev"
@@ -21,6 +23,8 @@ Uso:
   appguard uninstall-app [--quiet] [--keep-data]
                                    Desinstala AppGuard por completo (lo usa Windows).
   appguard tray                    Icono de la bandeja y avisos (se inicia con la sesión).
+  appguard update [--check]        Busca la última versión en GitHub y la instala
+                                   (--check solo comprueba).
   appguard install                 Instala o actualiza el servicio y lo inicia.
   appguard uninstall [--purge]     Quita el servicio; --purge también quita bloqueos y datos.
   appguard start | stop | status   Controla el servicio.
@@ -33,6 +37,7 @@ Uso:
 `
 
 func main() {
+	update.SetCurrent(version)
 	args := os.Args[1:]
 	cmd := "ui"
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {

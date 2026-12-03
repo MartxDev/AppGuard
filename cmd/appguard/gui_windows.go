@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -20,6 +21,7 @@ import (
 	"appguard/internal/gui"
 	"appguard/internal/setup"
 	"appguard/internal/tui"
+	"appguard/internal/update"
 )
 
 // El ejecutable se compila como aplicación de ventanas (-H windowsgui) para
@@ -169,8 +171,46 @@ func setupCmd(args []string) int {
 	opts := setup.DefaultOptions(version)
 	opts.DesktopShortcut = !hasFlag(args, "--no-desktop")
 	opts.TrayAtLogon = !hasFlag(args, "--no-tray")
+	if hasFlag(args, "--update") {
+		// Actualización: se conservan las opciones de la instalación actual.
+		if cur := setup.Current(); cur.Installed {
+			opts.DesktopShortcut, opts.TrayAtLogon = cur.Desktop, cur.TrayAtLogon
+		}
+	}
 	opts.StartTrayNow = opts.TrayAtLogon
 	if err := setup.Install(opts, os.Stdout); err != nil {
+		fmt.Fprintln(os.Stderr, "Error:", err)
+		return 1
+	}
+	return 0
+}
+
+// updateCmd busca la última versión en GitHub y la instala.
+func updateCmd(args []string) int {
+	ctx := context.Background()
+	c := update.NewClient()
+	fmt.Printf("Versión actual: %s · buscando en github.com/%s…\n", version, c.Repo)
+	st, rel, err := c.Check(ctx, config.UpdateStatusPath())
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "Error:", err)
+		return 1
+	}
+	if !st.Available {
+		fmt.Printf("Estás al día (la última versión publicada es la %s).\n", st.Latest)
+		return 0
+	}
+	fmt.Printf("Hay una versión nueva: %s\n%s\n", st.Latest, update.FirstLines(st.Notes, 8))
+	if hasFlag(args, "--check") {
+		return 0
+	}
+	fmt.Println("Descargando y verificando…")
+	exe, err := update.Prepare(ctx, c, rel, nil)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "Error:", err)
+		return 1
+	}
+	update.MarkPending(st.Latest)
+	if err := update.Install(exe, os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, "Error:", err)
 		return 1
 	}

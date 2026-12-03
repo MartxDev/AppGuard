@@ -31,6 +31,8 @@ func needsAdmin(cmd string, args []string) bool {
 		return !hasFlag(args, "--demo")
 	case "install", "uninstall", "start", "stop", "apply", "unblock", "setup", "uninstall-app":
 		return true
+	case "update":
+		return !hasFlag(args, "--check")
 	case "run":
 		return !service.IsService()
 	}
@@ -98,6 +100,8 @@ func dispatch(cmd string, args []string) int {
 		return setupCmd(args)
 	case "uninstall-app":
 		return uninstallApp(args)
+	case "update":
+		return updateCmd(args)
 	case "install":
 		return fail(service.Install(os.Stdout))
 	case "uninstall":
