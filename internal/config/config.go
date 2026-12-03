@@ -28,6 +28,9 @@ const (
 	ActionKill Action = "kill"
 	// ActionRemove finaliza, desinstala a fondo y bloquea la reinstalación.
 	ActionRemove Action = "remove"
+	// ActionUninstall desinstala a fondo una sola vez, sin bloquear ni vigilar
+	// después. Nunca se guarda en config.json como objetivo vigilado.
+	ActionUninstall Action = "uninstall"
 )
 
 // Label devuelve una descripción legible de la acción.
@@ -37,9 +40,17 @@ func (a Action) Label() string {
 		return "Solo finalizar procesos"
 	case ActionRemove:
 		return "Finalizar + desinstalar a fondo + bloquear"
+	case ActionUninstall:
+		return "Desinstalación limpia (sin vigilar)"
 	}
 	return string(a)
 }
+
+// Removes indica si la acción desinstala y borra (no solo finaliza).
+func (a Action) Removes() bool { return a == ActionRemove || a == ActionUninstall }
+
+// Watches indica si la acción deja la app vigilada por el servicio.
+func (a Action) Watches() bool { return a == ActionKill || a == ActionRemove }
 
 // ProcessRule describe qué procesos pertenecen a un objetivo. Un proceso
 // coincide si cumple TODOS los campos no vacíos.
@@ -141,14 +152,41 @@ type Target struct {
 	Notes     string    `json:"notes,omitempty"`
 }
 
+// Notifications controla los avisos de escritorio que muestra el agente de
+// la bandeja cuando el servicio actúa.
+type Notifications struct {
+	// Enabled es el interruptor general.
+	Enabled bool `json:"enabled"`
+	// Kills: avisar cuando se finalizan procesos de una app vigilada.
+	Kills bool `json:"kills"`
+	// BlockedLaunch: avisar cuando se impide abrir un ejecutable (IFEO).
+	BlockedLaunch bool `json:"blockedLaunch"`
+	// Removals: avisar cuando se detecta y elimina una reinstalación.
+	Removals bool `json:"removals"`
+}
+
+// DefaultNotifications activa todos los avisos.
+func DefaultNotifications() Notifications {
+	return Notifications{Enabled: true, Kills: true, BlockedLaunch: true, Removals: true}
+}
+
 // Config es el contenido de config.json.
 type Config struct {
-	Version              int      `json:"version"`
-	PollIntervalMs       int      `json:"pollIntervalMs"`
-	AggressiveIntervalMs int      `json:"aggressiveIntervalMs"`
-	AggressiveSeconds    int      `json:"aggressiveSeconds"`
-	FullCheckMinutes     int      `json:"fullCheckMinutes"`
-	Targets              []Target `json:"targets"`
+	Version              int            `json:"version"`
+	PollIntervalMs       int            `json:"pollIntervalMs"`
+	AggressiveIntervalMs int            `json:"aggressiveIntervalMs"`
+	AggressiveSeconds    int            `json:"aggressiveSeconds"`
+	FullCheckMinutes     int            `json:"fullCheckMinutes"`
+	Notifications        *Notifications `json:"notifications,omitempty"`
+	Targets              []Target       `json:"targets"`
+}
+
+// Notify devuelve los ajustes de avisos (por defecto, todos activos).
+func (c *Config) Notify() Notifications {
+	if c == nil || c.Notifications == nil {
+		return DefaultNotifications()
+	}
+	return *c.Notifications
 }
 
 // Default devuelve una configuración vacía con valores por defecto.
@@ -165,9 +203,13 @@ func (c *Config) Normalize() {
 	c.AggressiveIntervalMs = clamp(c.AggressiveIntervalMs, 200, 50, 5000)
 	c.AggressiveSeconds = clamp(c.AggressiveSeconds, 120, 0, 3600)
 	c.FullCheckMinutes = clamp(c.FullCheckMinutes, 15, 1, 1440)
+	if c.Notifications == nil {
+		n := DefaultNotifications()
+		c.Notifications = &n
+	}
 	for i := range c.Targets {
 		t := &c.Targets[i]
-		if t.Action != ActionKill && t.Action != ActionRemove {
+		if t.Action != ActionKill && t.Action != ActionRemove && t.Action != ActionUninstall {
 			t.Action = ActionRemove
 		}
 		if t.ID == "" {
@@ -270,11 +312,11 @@ func (c *Config) Remove(id string) bool {
 	return false
 }
 
-// Enabled devuelve los objetivos activos ordenados por nombre.
+// Enabled devuelve los objetivos activos y vigilables, ordenados por nombre.
 func (c *Config) Enabled() []Target {
 	var out []Target
 	for _, t := range c.Targets {
-		if t.Enabled {
+		if t.Enabled && t.Action.Watches() {
 			out = append(out, t)
 		}
 	}

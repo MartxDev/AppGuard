@@ -61,3 +61,42 @@ func TestNormalizeDedupe(t *testing.T) {
 		t.Fatalf("dedupe: %+v", tg)
 	}
 }
+
+func TestNotificationsDefault(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "config.json")
+	c, _ := Load(p)
+	if n := c.Notify(); !n.Enabled || !n.Kills || !n.BlockedLaunch || !n.Removals {
+		t.Fatalf("por defecto deben estar activos: %+v", n)
+	}
+	c.Notifications.Enabled = false
+	if err := Save(p, c); err != nil {
+		t.Fatal(err)
+	}
+	c2, _ := Load(p)
+	if c2.Notify().Enabled || !c2.Notify().Kills {
+		t.Fatalf("no se conservó el ajuste: %+v", c2.Notify())
+	}
+	var nilCfg *Config
+	if !nilCfg.Notify().Enabled {
+		t.Fatal("config nil")
+	}
+}
+
+func TestUninstallActionNotWatched(t *testing.T) {
+	c := &Config{Targets: []Target{
+		{DisplayName: "a", Enabled: true, Action: ActionUninstall},
+		{DisplayName: "b", Enabled: true, Action: ActionKill},
+		{DisplayName: "c", Enabled: true, Action: "rara"},
+	}}
+	c.Normalize()
+	if c.Targets[0].Action != ActionUninstall || c.Targets[2].Action != ActionRemove {
+		t.Fatalf("Normalize: %+v", c.Targets)
+	}
+	en := c.Enabled()
+	if len(en) != 2 || en[0].DisplayName != "b" {
+		t.Fatalf("Enabled no debe incluir desinstalaciones puntuales: %+v", en)
+	}
+	if !ActionUninstall.Removes() || ActionUninstall.Watches() || ActionKill.Removes() {
+		t.Fatal("Removes/Watches")
+	}
+}

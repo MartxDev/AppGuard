@@ -10,6 +10,8 @@
 //  5. bloqueo (IFEO, tombstone, desaprovisionado Appx).
 //
 // Con Action=kill solo se hacen los pasos 1 (si CutPersistence), 2 e IFEO.
+// Con Action=uninstall (desinstalación limpia) se hacen los pasos 1 a 4 y
+// nunca el 5: la app se elimina sin dejar rastro, pero no se bloquea.
 package enforce
 
 import (
@@ -177,6 +179,10 @@ func (r *runner) applyIFEO(names []string) {
 // Enforce aplica el pipeline a un objetivo.
 func Enforce(t config.Target, opts Options) *Report {
 	rep := &Report{}
+	if t.Action == config.ActionUninstall {
+		// Una desinstalación limpia nunca deja bloqueos.
+		t.BlockIFEO, t.Tombstone = false, false
+	}
 	r := &runner{t: t, opts: opts, rep: rep, tag: "[" + t.DisplayName + "] "}
 	release, err := winutil.GlobalMutex(MutexName(t.ID), 5*time.Minute)
 	if err != nil {
@@ -199,7 +205,7 @@ func Enforce(t config.Target, opts Options) *Report {
 
 	// 1. Persistencia.
 	var svcPIDs []uint32
-	if t.Action == config.ActionRemove || t.CutPersistence {
+	if t.Action.Removes() || t.CutPersistence {
 		svcPIDs = r.cutPersistence(pl)
 	}
 	// 2. Procesos.
@@ -272,11 +278,15 @@ func Enforce(t config.Target, opts Options) *Report {
 			}
 			return err
 		})
-		if a.PackageFamilyName != "" {
+		if a.PackageFamilyName != "" && t.Action != config.ActionUninstall {
 			r.act("impedir que Windows reaprovisione "+a.PackageFamilyName, func() error { return block.Deprovision(a.PackageFamilyName) })
 		}
 	}
 	r.killRounds(pl, nil)
+	for _, prog := range pl.FirewallApps {
+		prog := prog
+		r.act("quitar las reglas del firewall de "+prog, func() error { return uninstall.DeleteFirewallRules(prog) })
+	}
 	for _, d := range pl.Dirs {
 		d := d
 		r.act("borrar "+d, func() error {

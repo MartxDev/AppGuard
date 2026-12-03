@@ -1,6 +1,6 @@
 //go:build windows
 
-// Package app conecta la TUI con las piezas reales de Windows.
+// Package app conecta las interfaces (TUI y GUI) con las piezas reales de Windows.
 package app
 
 import (
@@ -9,20 +9,20 @@ import (
 	"os"
 
 	"appguard/internal/config"
+	"appguard/internal/core"
 	"appguard/internal/discover"
 	"appguard/internal/enforce"
 	"appguard/internal/inventory"
 	"appguard/internal/logx"
 	"appguard/internal/safety"
 	"appguard/internal/service"
-	"appguard/internal/tui"
 	"appguard/internal/winutil"
 )
 
-// Backend implementa tui.Backend sobre el sistema real.
+// Backend implementa core.Backend sobre el sistema real.
 type Backend struct{}
 
-var _ tui.Backend = Backend{}
+var _ core.Backend = Backend{}
 
 func (Backend) IsDemo() bool { return false }
 
@@ -43,26 +43,26 @@ func (b Backend) PreviewRule(r config.ProcessRule) ([]inventory.ProcGroup, error
 	return inventory.MatchingGroups([]config.ProcessRule{r})
 }
 
-func prop(r discover.Result) tui.Proposal {
-	return tui.Proposal{Target: r.Target, Warnings: r.Warnings}
+func prop(r discover.Result) core.Proposal {
+	return core.Proposal{Target: r.Target, Warnings: r.Warnings}
 }
 
-func (Backend) FromProgram(p inventory.Program) (tui.Proposal, error) {
+func (Backend) FromProgram(p inventory.Program) (core.Proposal, error) {
 	return prop(discover.FromProgram(p, discover.NewEnv())), nil
 }
 
-func (Backend) FromAppx(a inventory.Appx) (tui.Proposal, error) {
+func (Backend) FromAppx(a inventory.Appx) (core.Proposal, error) {
 	return prop(discover.FromAppx(a, discover.NewEnv())), nil
 }
 
-func (Backend) FromProcesses(gs []inventory.ProcGroup) (tui.Proposal, error) {
+func (Backend) FromProcesses(gs []inventory.ProcGroup) (core.Proposal, error) {
 	return prop(discover.FromProcesses(gs, discover.NewEnv())), nil
 }
 
-func (Backend) FromRule(r config.ProcessRule, name string) (tui.Proposal, error) {
+func (Backend) FromRule(r config.ProcessRule, name string) (core.Proposal, error) {
 	res, err := discover.FromRule(r, name, discover.NewEnv())
 	if err != nil {
-		return tui.Proposal{}, err
+		return core.Proposal{}, err
 	}
 	return prop(res), nil
 }
@@ -90,7 +90,7 @@ func newLog(on func(logx.Entry)) *logx.Logger {
 	return l
 }
 
-func (Backend) Apply(t config.Target, dry bool, on func(logx.Entry)) tui.ApplyResult {
+func (Backend) Apply(t config.Target, dry bool, on func(logx.Entry)) core.ApplyResult {
 	log := newLog(on)
 	defer log.Close()
 	reason := "aplicado desde la interfaz"
@@ -98,7 +98,7 @@ func (Backend) Apply(t config.Target, dry bool, on func(logx.Entry)) tui.ApplyRe
 		reason = "simulación desde la interfaz"
 	}
 	rep := enforce.Enforce(t, enforce.Options{DryRun: dry, Reason: reason, Log: log})
-	return tui.ApplyResult{Killed: rep.Killed, Removed: rep.Removed, Pending: rep.Pending, Errors: rep.Errors, Remaining: rep.Remaining}
+	return core.ApplyResult{Killed: rep.Killed, Removed: rep.Removed, Pending: rep.Pending, Errors: rep.Errors, Remaining: rep.Remaining}
 }
 
 func (Backend) Unblock(t config.Target, on func(logx.Entry)) []string {

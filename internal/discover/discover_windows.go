@@ -434,6 +434,12 @@ func completeTarget(res *Result, env *Env, dirs, names []string, commonName stri
 		for _, prof := range env.Profiles {
 			for _, sub := range []string{`AppData\Local`, `AppData\Roaming`, `AppData\LocalLow`, `AppData\Local\Programs`} {
 				addExtra(res, env, wpath.Join(prof, sub, n), dirs)
+				// Muchos fabricantes anidan sus datos: AppData\Local\<Fabricante>\<App>.
+				if t.Publisher != "" {
+					if pub := strings.Fields(t.Publisher)[0]; len(pub) >= 3 && !commonSegment(pub) {
+						addExtra(res, env, wpath.Join(prof, sub, pub, n), dirs)
+					}
+				}
 			}
 		}
 	}
@@ -564,6 +570,7 @@ type Plan struct {
 	Appx          []config.AppxRef
 	IFEONames     []string
 	ExeNames      []string
+	FirewallApps  []string // programas con reglas del firewall (solo si se desinstala)
 	Rejected      []string // elementos descartados por seguridad
 }
 
@@ -717,7 +724,10 @@ func BuildPlan(t config.Target, env *Env) *Plan {
 	}
 	pl.EmptyFolders = uninstall.EmptyStartMenuFolders(env.Roots, folderNames)
 	pl.Appx = t.Appx
-	if t.BlockIFEO {
+	if t.Action.Removes() {
+		pl.FirewallApps = uninstall.FirewallPrograms(pl.InstallDirs)
+	}
+	if t.BlockIFEO && t.Action != config.ActionUninstall {
 		for _, n := range pl.ExeNames {
 			if safety.CanBlockExe(n) == nil {
 				pl.IFEONames = append(pl.IFEONames, n)
@@ -740,7 +750,7 @@ func (pl *Plan) Evidence(running []*proc.Proc) []string {
 		ev = append(ev, "servicio "+s.Name)
 	}
 	for _, t := range pl.Tasks {
-		if t.Enabled || pl.Target.Action == config.ActionRemove {
+		if t.Enabled || pl.Target.Action.Removes() {
 			ev = append(ev, "tarea "+t.Path)
 		}
 	}

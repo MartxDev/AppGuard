@@ -1,4 +1,4 @@
-package tui
+package core
 
 import (
 	"errors"
@@ -272,8 +272,11 @@ func (d *demoBackend) Apply(t config.Target, dry bool, on func(logx.Entry)) Appl
 			say(logx.Info, "✓ %s", desc)
 		}
 	}
+	if t.Action == config.ActionUninstall {
+		t.BlockIFEO, t.Tombstone = false, false
+	}
 	say(logx.Info, "inicio — acción: %s", t.Action.Label())
-	if t.Action == config.ActionRemove || t.CutPersistence {
+	if t.Action.Removes() || t.CutPersistence {
 		for _, s := range t.Services {
 			do("detener y deshabilitar el servicio " + s)
 		}
@@ -290,7 +293,7 @@ func (d *demoBackend) Apply(t config.Target, dry bool, on func(logx.Entry)) Appl
 			res.Killed = append(res.Killed, p.v.Name)
 		}
 	}
-	if t.Action == config.ActionRemove {
+	if t.Action.Removes() {
 		for _, u := range t.Uninstall {
 			do("ejecutar el desinstalador oficial de " + u.DisplayName)
 		}

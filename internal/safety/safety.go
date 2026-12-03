@@ -698,7 +698,7 @@ func ValidateTarget(t *config.Target, r Roots) (errs []error, warns []string) {
 			errs = append(errs, err)
 		}
 	}
-	if t.Action == config.ActionRemove {
+	if t.Action.Removes() {
 		for _, d := range append(append([]string{}, t.InstallDirs...), t.ExtraPaths...) {
 			if strings.Contains(d, "%") {
 				continue // se valida tras expandirse por perfil
