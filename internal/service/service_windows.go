@@ -11,7 +11,6 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -141,30 +140,6 @@ func IsInstalled() bool { return Status() != "no instalado" }
 // IsRunning indica si el servicio está en ejecución.
 func IsRunning() bool { return Status() == "en ejecución" }
 
-func copyFile(src, dst string) error {
-	in, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-		return err
-	}
-	tmp := dst + ".new"
-	out, err := os.Create(tmp)
-	if err != nil {
-		return err
-	}
-	if _, err := io.Copy(out, in); err != nil {
-		out.Close()
-		return err
-	}
-	if err := out.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp, dst)
-}
-
 // PrepareDataDir crea C:\ProgramData\AppGuard con permisos solo para
 // administradores y SYSTEM (los usuarios pueden leer). blocked.log admite
 // escritura de cualquier usuario autenticado: lo usa el bloqueo IFEO, que se
@@ -188,14 +163,21 @@ func PrepareDataDir() error {
 // BlockedLogPath es el registro de ejecuciones bloqueadas por IFEO.
 func BlockedLogPath() string { return config.BlockedLogPath() }
 
-// Install instala (o actualiza) el servicio y lo inicia.
+// Install instala (o actualiza) el servicio con el ejecutable actual: lo
+// copia a Program Files y lo registra.
 func Install(out io.Writer) error {
-	if !winutil.IsElevated() {
-		return errors.New("hace falta ejecutar como administrador")
-	}
 	self, err := os.Executable()
 	if err != nil {
 		return err
+	}
+	return InstallExe(self, out)
+}
+
+// InstallExe instala (o actualiza) el servicio a partir del ejecutable self
+// (si no es ya el de Program Files, se copia allí) y lo inicia.
+func InstallExe(self string, out io.Writer) error {
+	if !winutil.IsElevated() {
+		return errors.New("hace falta ejecutar como administrador")
 	}
 	if err := PrepareDataDir(); err != nil {
 		return fmt.Errorf("carpeta de datos: %w", err)
@@ -217,7 +199,7 @@ func Install(out io.Writer) error {
 	}
 	if !wpath.Equal(self, dst) {
 		fmt.Fprintf(out, "Copiando %s -> %s\n", self, dst)
-		if err := copyFile(self, dst); err != nil {
+		if err := winutil.ReplaceFile(self, dst); err != nil {
 			if exists {
 				s.Close()
 			}

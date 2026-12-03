@@ -4,10 +4,13 @@ package winutil
 
 import (
 	"errors"
+	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
+	"time"
 
 	"golang.org/x/sys/windows"
 )
@@ -174,4 +177,47 @@ func SetFileSecurity(path, sddl string) error {
 	}
 	EnableAdminPrivileges()
 	return windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, info, owner, nil, dacl, nil)
+}
+
+// ReplaceFile copia src sobre dst aunque dst se esté ejecutando: Windows deja
+// renombrar un exe en uso, así que el antiguo se aparta y se borra al reiniciar.
+func ReplaceFile(src, dst string) error {
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return err
+	}
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	tmp := dst + ".new"
+	f, err := os.Create(tmp)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(f, in); err != nil {
+		f.Close()
+		os.Remove(tmp)
+		return err
+	}
+	if err := f.Close(); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, dst); err == nil {
+		return nil
+	}
+	old := fmt.Sprintf("%s.old-%d", dst, time.Now().UnixNano())
+	if err := os.Rename(dst, old); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, dst); err != nil {
+		_ = os.Rename(old, dst)
+		return err
+	}
+	if os.Remove(old) != nil {
+		_ = DeleteOnReboot(old)
+	}
+	return nil
 }
