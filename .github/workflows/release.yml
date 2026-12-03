@@ -1,0 +1,78 @@
+# Publica una versión al subir una etiqueta vX.Y.Z:
+#
+#   git tag v0.2.0 && git push origin v0.2.0
+#
+# Compila AppGuard para x64 y ARM64, genera checksums.txt (y su firma si el
+# repositorio tiene el secreto UPDATE_SIGNING_KEY) y crea la versión en
+# GitHub Releases. Las copias instaladas la detectan y se actualizan solas.
+# Una etiqueta con guion (v0.3.0-rc.1) se publica como preliminar: solo la
+# reciben quienes activen "Incluir versiones preliminares".
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ github.ref_name }}
+      UPDATE_PUBLIC_KEY: ${{ vars.UPDATE_PUBLIC_KEY }}
+      UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Comprobar la configuración de firma
+        run: |
+          if [ -n "$UPDATE_PUBLIC_KEY" ] && [ -z "$UPDATE_SIGNING_KEY" ]; then
+            echo "::error::Hay UPDATE_PUBLIC_KEY pero falta el secreto UPDATE_SIGNING_KEY: los clientes rechazarían la versión."
+            exit 1
+          fi
+
+      - name: Compilar y probar
+        run: ./build.sh
+
+      - name: Comprobar la versión compilada
+        run: |
+          out="$(./dist/appguard-amd64.exe version)"
+          echo "$out"
+          [ "$out" = "AppGuard $VERSION" ] || { echo "::error::el ejecutable dice '$out'"; exit 1; }
+
+      - name: checksums.txt
+        working-directory: dist
+        run: |
+          sha256sum appguard-amd64.exe appguard-arm64.exe appguard.exe fakeintrusive-amd64.exe fakeintrusive-arm64.exe > checksums.txt
+          cat checksums.txt
+
+      - name: Firmar
+        if: env.UPDATE_SIGNING_KEY != ''
+        run: |
+          go run ./tools/signrelease sign dist/checksums.txt > dist/checksums.txt.sig
+          go run ./tools/signrelease verify dist/checksums.txt dist/checksums.txt.sig
+
+      - name: Publicar en GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          files=(dist/appguard-amd64.exe dist/appguard-arm64.exe dist/appguard.exe dist/fakeintrusive-amd64.exe dist/fakeintrusive-arm64.exe dist/checksums.txt)
+          [ -f dist/checksums.txt.sig ] && files+=(dist/checksums.txt.sig)
+          pre=()
+          case "$VERSION" in *-*) pre=(--prerelease) ;; esac
+          if gh release view "$VERSION" >/dev/null 2>&1; then
+            gh release upload "$VERSION" "${files[@]}" --clobber
+          else
+            gh release create "$VERSION" "${files[@]}" --title "AppGuard $VERSION" --generate-notes --verify-tag "${pre[@]}"
+          fi

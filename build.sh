@@ -14,10 +14,15 @@ fi
 go test ./...
 GOOS=windows go vet ./...
 mkdir -p dist
+# Actualizaciones: repositorio de GitHub Releases y clave pública ed25519
+# (opcional; si se indica, solo se instalan versiones firmadas con su par).
+LDX="-X main.version=$VERSION"
+[ -n "${UPDATE_REPO:-}" ] && LDX="$LDX -X appguard/internal/update.Repo=$UPDATE_REPO"
+[ -n "${UPDATE_PUBLIC_KEY:-}" ] && LDX="$LDX -X appguard/internal/update.PublicKey=$UPDATE_PUBLIC_KEY"
 for arch in amd64 arm64; do
   # -H windowsgui: la interfaz, la bandeja y el bloqueo IFEO no abren consola;
   # los comandos de texto se enganchan a la consola desde la que se lanzan.
-  GOOS=windows GOARCH=$arch CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -H windowsgui -X main.version=$VERSION" -o "dist/appguard-$arch.exe" ./cmd/appguard
+  GOOS=windows GOARCH=$arch CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -H windowsgui $LDX" -o "dist/appguard-$arch.exe" ./cmd/appguard
   GOOS=windows GOARCH=$arch CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o "dist/fakeintrusive-$arch.exe" ./cmd/fakeintrusive
 done
 cp dist/appguard-amd64.exe dist/appguard.exe
