@@ -92,6 +92,9 @@ func ensureConsole(forceNew bool) bool {
 	return created
 }
 
+// attachConsole engancha la consola para help y version.
+func attachConsole() { ensureConsole(false) }
+
 // messageBox muestra un error cuando no hay consola donde escribirlo.
 func messageBox(text string, isErr bool) {
 	t, _ := windows.UTF16PtrFromString(text)

@@ -22,3 +22,5 @@ func run(cmd string, args []string) int {
 	fmt.Fprintln(os.Stderr, "AppGuard solo funciona en Windows. Fuera de Windows puedes probar la interfaz con: appguard ui --demo")
 	return 2
 }
+
+func attachConsole() {}

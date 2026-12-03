@@ -173,7 +173,7 @@ func newApp(opts Options, w *app.Window) *App {
 // invalidate pide un fotograma nuevo.
 func (a *App) invalidate() {
 	if a.w != nil {
-		a.invalidate()
+		a.w.Invalidate()
 	}
 }
 

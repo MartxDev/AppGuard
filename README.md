@@ -10,7 +10,9 @@ Vigilante para **Windows** escrito en Go que, ante una aplicación intrusiva:
 
 Sirve también cuando la app **ya no aparece en "Programas instalados"** pero sigue teniendo varios procesos en el Administrador de tareas: puedes marcar esos procesos, o escribir un patrón (`foo*.exe`, `*\FooApp\*`, empresa...), y AppGuard los finalizará cada vez que aparezcan.
 
-Se configura con una **interfaz de terminal (TUI)** y funciona como **servicio de Windows**.
+Además, puede **desinstalar limpio** cualquier programa, sin dejar rastro y **sin dejarlo vigilado** después: ejecuta su desinstalador y borra todo lo que quede (carpetas, datos de cada usuario, registro, servicios, tareas, accesos directos y reglas del firewall).
+
+Tiene una **interfaz gráfica nativa** renderizada por GPU (Gio, Direct3D 11, estilo Zed), un **instalador**, **avisos de escritorio** configurables y funciona como **servicio de Windows**. La interfaz de terminal sigue disponible con `appguard ui --tui`.
 
 ---
 
@@ -30,34 +32,91 @@ Con Go 1.24 o posterior:
 O directamente, desde PowerShell en Windows:
 
 ```powershell
-go build -trimpath -ldflags "-s -w" -o appguard.exe ./cmd/appguard
+go run ./tools/genassets -version 1.0.0   # logo, icono y recursos del .exe
+go build -trimpath -ldflags "-s -w -H windowsgui" -o appguard.exe ./cmd/appguard
 ```
 
-Se genera `dist/appguard.exe` (x64), `dist/appguard-arm64.exe` y la app de prueba `dist/fakeintrusive.exe`.
+Se genera `dist/appguard.exe` (x64), `dist/appguard-arm64.exe` y la app de prueba `dist/fakeintrusive.exe`. No hace falta CGO ni ningún compilador de C.
+
+El ejecutable es una aplicación de ventanas (`-H windowsgui`): la interfaz, el icono de la bandeja y el bloqueo IFEO no abren ninguna consola. Los comandos de texto (`appguard list`, `install`…) escriben en la consola desde la que se lanzan, o abren una propia.
+
+## Instalar
+
+1. **Doble clic en `appguard.exe`**. Pide permiso de administrador y abre el **asistente de instalación**.
+2. **Instalar**:
+   - copia AppGuard en `C:\Program Files\AppGuard`;
+   - registra el servicio de vigilancia;
+   - crea los accesos directos (menú Inicio y, si quieres, Escritorio);
+   - pone el icono de la bandeja al iniciar sesión;
+   - lo añade a **Aplicaciones instaladas** de Windows, desde donde se desinstala como cualquier programa.
+3. **Abrir AppGuard** abre la copia instalada.
+
+Si ejecutas una versión más nueva con AppGuard ya instalado, el asistente ofrece **Actualizar** y conserva la configuración y los bloqueos. Funciona aunque AppGuard esté en ejecución. *Usar sin instalar* abre la interfaz en modo portable.
+
+Sin interfaz: `appguard setup --quiet [--no-desktop] [--no-tray]`.
 
 ## Uso rápido
 
-1. **Doble clic en `appguard.exe`**: se pide permiso de administrador y se abre la interfaz.
-2. **Añadir una app a bloquear** → elige cómo identificarla:
-   - **Desde programas instalados**: la lista de *Aplicaciones instaladas*, incluidas las ocultas (`SystemComponent=1`, un truco habitual de las apps intrusivas) y los paquetes de la Microsoft Store. Escribe para buscar.
-   - **Desde procesos en ejecución**: la lista del Administrador de tareas agrupada por ejecutable, con número de instancias, empresa y ruta. **Marca con Espacio todos los procesos de la app** y pulsa Enter.
-   - **Por patrón**: nombre con comodines, carpeta, empresa, producto o texto de la línea de comandos. Mientras escribes ves **en vivo qué procesos coinciden**, y las reglas peligrosas (por ejemplo `svchost.exe` o `*.exe`) se rechazan.
-3. **Revisar**: AppGuard muestra lo que ha encontrado (reglas, ejecutables, servicios, tareas, inicio automático, carpetas, claves de registro, paquetes) con casillas para desmarcar lo que no quieras. Aquí eliges la acción:
-   - **Solo finalizar procesos**: cada vez que aparezca uno, se finaliza. Opcionalmente puede cortar lo que lo relanza y bloquearlo por nombre.
-   - **Finalizar + desinstalar a fondo + bloquear**: el proceso completo.
-4. **Confirmar**:
-   - **Aplicar ahora y vigilar**: muestra cada paso en directo.
-   - **Solo guardar y vigilar**.
-   - **Simulación**: enseña exactamente lo que haría, sin cambiar nada.
-5. Si el **servicio** no está instalado, la interfaz ofrece instalarlo (tecla `i`). A partir de ahí, el vigilante funciona en segundo plano aunque cierres la interfaz y tras reiniciar.
+La ventana sigue el estilo de Zed:
 
-Puedes probar la interfaz en cualquier sistema operativo, sin tocar nada, con `appguard ui --demo`.
+- **lateral** con las secciones;
+- **migas de pan** para volver atrás;
+- **barra de estado** con el servicio, las apps vigiladas y los avisos;
+- **paleta de comandos** con `Ctrl+K`, para hacerlo todo con el teclado. `Ctrl+1…6` cambia de sección, `Ctrl+,` abre Ajustes y `Esc` vuelve atrás.
+
+### Bloquear una app
+
+1. **Bloquear una app** → elige cómo identificarla:
+   - **Programas instalados**: la lista de *Aplicaciones instaladas*, con las ocultas (`SystemComponent=1`, un truco habitual de las apps intrusivas) y los paquetes de la Microsoft Store. Escribe para buscar.
+   - **Procesos en ejecución**: la lista del Administrador de tareas agrupada por ejecutable, con número de instancias, empresa y ruta. **Marca todos los procesos de la app** y pulsa *Continuar*.
+   - **Por patrón**: nombre con comodines, carpeta, empresa, producto o texto de la línea de comandos. Mientras escribes ves **en vivo qué procesos coinciden**. Las reglas peligrosas (por ejemplo `svchost.exe` o `*.exe`) se rechazan.
+2. **Revisar**. AppGuard muestra lo que ha encontrado (reglas, ejecutables, servicios, tareas, inicio automático, carpetas, claves de registro, paquetes) con casillas para desmarcar lo que no quieras. Aquí eliges la acción:
+   - **Solo finalizar sus procesos**: cada vez que aparezca uno, se finaliza. Opcionalmente corta lo que lo relanza y lo bloquea por nombre.
+   - **Desinstalar a fondo y bloquear**: el proceso completo.
+3. **Confirmar**:
+   - **Aplicar ahora y vigilar** muestra cada paso en directo.
+   - **Guardar y vigilar** solo guarda.
+   - **Simular** enseña exactamente lo que haría, sin cambiar nada.
+4. Si el **servicio** no está instalado, la interfaz ofrece instalarlo. Desde ese momento, el vigilante funciona en segundo plano aunque cierres la ventana, y también tras reiniciar.
+
+En **Apps vigiladas** ves cada app con sus estadísticas, lo que incluye y los avisos (restos, pendientes de reinicio). Desde ahí puedes aplicar, simular, editar, pausar o **desbloquear**.
+
+### Desinstalar limpio (sin vigilar)
+
+**Desinstalar limpio** → elige un programa o paquete de la Store → revisa lo que se va a eliminar → **Desinstalar ahora**. AppGuard:
+
+1. cierra sus procesos;
+2. ejecuta su desinstalador oficial en modo silencioso;
+3. borra todo lo que quede:
+   - carpetas de instalación y datos de **todos los usuarios** (`AppData`, `ProgramData`);
+   - claves de registro (con copia `.reg`);
+   - servicios, tareas programadas e inicio automático;
+   - accesos directos;
+   - **reglas del firewall** de sus ejecutables;
+   - restos de Windows Installer.
+
+No queda en la lista de apps vigiladas, ni bloqueada por IFEO, ni con la carpeta bloqueada: se podrá volver a instalar con normalidad si algún día quieres.
+
+### Avisos
+
+Cuando el servicio actúa, el **icono de la bandeja** muestra una notificación de Windows. Lo hace al finalizar procesos de una app, al impedir que se abra un ejecutable bloqueado y al eliminar una reinstalación. Si se acumulan varios avisos seguidos, se agrupan en uno.
+
+En **Ajustes → Avisos** hay un interruptor general y uno para cada tipo de aviso. El menú de la bandeja permite **silenciar 1 hora**. Con la ventana abierta, los avisos también aparecen dentro de ella. Desactivar los avisos no desactiva la protección.
+
+Puedes probar la interfaz sin tocar nada con `appguard ui --demo`.
 
 ## Línea de comandos
 
 ```
 appguard                         Abre la interfaz (pide permisos de administrador).
-appguard ui [--demo]             Igual; --demo usa datos simulados y no cambia nada.
+appguard ui [--demo] [--tui] [--page home|targets|block|uninstall|activity|settings]
+                                 Igual; --demo usa datos simulados y no cambia nada,
+                                 --tui abre la interfaz de texto.
+appguard setup [--quiet] [--no-desktop] [--no-tray]
+                                 Instala o actualiza AppGuard (sin --quiet, con asistente).
+appguard uninstall-app [--quiet] [--keep-data]
+                                 Desinstala AppGuard por completo.
+appguard tray                    Icono de la bandeja y avisos (se inicia con la sesión).
 appguard install                 Instala o actualiza el servicio y lo inicia.
 appguard uninstall [--purge]     Quita el servicio; --purge también quita bloqueos y datos.
 appguard start | stop | status   Controla el servicio.
@@ -110,11 +169,13 @@ Los cambios del registro se agrupan (un instalador toca muchas claves a la vez) 
 
 | Ruta | Contenido |
 |---|---|
-| `C:\Program Files\AppGuard\appguard.exe` | Binario del servicio (lo copia `install`). |
+| `C:\Program Files\AppGuard\appguard.exe` | Programa instalado (interfaz, servicio y bandeja). |
 | `C:\ProgramData\AppGuard\config.json` | Apps vigiladas (solo administradores pueden modificarla). |
 | `C:\ProgramData\AppGuard\state.json` | Estadísticas: procesos finalizados, última detección, pendientes de reinicio. |
 | `C:\ProgramData\AppGuard\logs\appguard.log` | Registro de actividad (rota a 5 MB). |
 | `C:\ProgramData\AppGuard\logs\blocked.log` | Ejecuciones bloqueadas por IFEO. |
+| `C:\ProgramData\AppGuard\logs\events.jsonl` | Eventos del servicio para los avisos y la pantalla de Actividad. |
+| `%LOCALAPPDATA%\AppGuard\tray.log` | Registro del icono de la bandeja (avisos mostrados). |
 | `C:\ProgramData\AppGuard\backups\` | Copias `.reg` de las claves borradas. Para restaurar una: doble clic o `reg import archivo.reg`. |
 
 Los eventos importantes también van al **Visor de eventos → Registros de Windows → Aplicación**, con origen `AppGuard`.
@@ -137,23 +198,26 @@ Al instalarse:
 
 Pruebas:
 
-1. **Caso completo**: abre `appguard.exe` → *Añadir* → *Desde programas instalados* → **FakeIntrusive Test App** → revisa → *Simulación* → *Aplicar ahora y vigilar*. Después, `fakeintrusive.exe status` no debe mostrar nada (salvo lo pendiente de reinicio) y en `backups\` debe haber copias `.reg`.
+1. **Caso completo**: abre AppGuard → *Bloquear una app* → *Programas instalados* → **FakeIntrusive Test App** → revisa → *Simular* → *Aplicar ahora y vigilar*. Después, `fakeintrusive.exe status` no debe mostrar nada (salvo lo pendiente de reinicio) y en `backups\` debe haber copias `.reg`.
 2. **Reinstalación**: vuelve a ejecutar `fakeintrusive.exe install`. Debe fallar (carpeta bloqueada o IFEO) o quedar eliminada en un par de segundos. El intento aparece en el log.
 3. **Caso "ya no sale en programas instalados"**:
    ```powershell
    .\fakeintrusive.exe install --no-uninstall-entry --random-names
    ```
-   Crea procesos con nombres que cambian en cada relanzamiento. En AppGuard: *Desde procesos en ejecución* (marca varios) o *Por patrón* con la ruta `*\FakeIntrusive\*` y la acción *Solo finalizar*. Cada reapertura debe quedar finalizada en ≤ 1,5 s (≤ 200 ms en modo agresivo).
+   Crea procesos con nombres que cambian en cada relanzamiento. En AppGuard: *Procesos en ejecución* (marca varios) o *Por patrón* con la ruta `*\FakeIntrusive\*` y la acción *Solo finalizar*. Cada reapertura debe quedar finalizada en ≤ 1,5 s (≤ 200 ms en modo agresivo).
 4. **Desinstalador roto**: `install --broken-uninstaller` simula un desinstalador que no hace nada. AppGuard debe eliminarlo igualmente con la limpieza forzada.
 5. **Reinicio**: el servicio arranca solo y lo pendiente de reinicio desaparece.
-6. **Desbloquear**: *Apps vigiladas* → la app → *Desbloquear y quitar de la lista*. Después se debe poder volver a instalar.
+6. **Desbloquear**: *Apps vigiladas* → la app → *Desbloquear*. Después se debe poder volver a instalar.
+7. **Desinstalar limpio**: con `fakeintrusive.exe install` recién hecho, ve a *Desinstalar limpio* → **FakeIntrusive Test App** → *Desinstalar ahora*. `fakeintrusive.exe status` no debe mostrar nada, la app no aparece en *Apps vigiladas* y **sí** se puede volver a instalar después.
+8. **Avisos**: con la app vigilada, ábrela de nuevo. Debe aparecer una notificación de Windows. Desactívala en *Ajustes → Avisos* y repite: la app se cierra igual, pero sin aviso.
 
 ## Desinstalar AppGuard
 
-- Desde la interfaz: *Servicio* → **Desinstalar todo** (quita todos los bloqueos, la configuración y el servicio).
-- O desde la línea de comandos: `appguard uninstall --purge`.
+- Desde **Aplicaciones instaladas** de Windows, o desde la interfaz: *Ajustes → Instalación → Desinstalar…*.
+- Se quitan todos los bloqueos (IFEO y carpetas), el servicio, el icono de la bandeja, los accesos directos, la entrada de Aplicaciones instaladas y el programa. Opcionalmente se conservan la configuración y los registros para reinstalar más tarde.
+- Sin interfaz: `appguard uninstall-app --quiet [--keep-data]`.
 
-`appguard uninstall` sin `--purge` quita solo el servicio y **mantiene los bloqueos** IFEO y de carpeta.
+`appguard uninstall` quita solo el servicio y **mantiene los bloqueos** IFEO y de carpeta (`--purge` quita también los bloqueos y los datos).
 
 ## Notas y limitaciones
 
@@ -180,10 +244,23 @@ internal/block       IFEO, tombstone y desaprovisionado Appx
 internal/enforce     pipeline completo y desbloqueo
 internal/engine      vigilante en segundo plano (eventos + escaneo)
 internal/service     servicio de Windows
-internal/tui         interfaz bubbletea (+ backend de demostración)
-internal/app         backend real de la interfaz
+internal/core        lo que necesitan las interfaces + backend de demostración
+internal/gui         interfaz gráfica Gio estilo Zed                        [con tests]
+internal/tui         interfaz de texto bubbletea
+internal/app         backend real de las interfaces
+internal/events      eventos del servicio, lectura incremental y agrupado   [con tests]
+internal/tray        icono de la bandeja y avisos de escritorio             [con tests]
+internal/setup       instalador, actualización y desinstalación de AppGuard
+internal/brand       logo vectorial (PNG, ICO, SVG)                         [con tests]
+tools/genassets      genera assets/ y los recursos .syso del ejecutable
 internal/winutil     utilidades Win32 (registro, privilegios, Job Objects, ACL...)
 internal/logx        log con rotación y Visor de eventos
 ```
 
-Los tests (`go test ./...`) cubren la lógica pura y se ejecutan en cualquier sistema. Para comprobar que el código de Windows compila: `GOOS=windows go vet ./...`.
+Los tests (`go test ./...`) cubren la lógica pura. Para comprobar que el código de Windows compila: `GOOS=windows go vet ./...`.
+
+`internal/gui` incluye un test que dibuja todas las pantallas fuera de pantalla, con el backend de demostración. Para guardar las capturas:
+
+```powershell
+$env:APPGUARD_SNAPSHOTS="C:\capturas"; go test -run TestRenderScreens ./internal/gui
+```

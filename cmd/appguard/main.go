@@ -13,7 +13,7 @@ const usage = `AppGuard %s — vigila, finaliza, desinstala a fondo y bloquea ap
 
 Uso:
   appguard                         Abre la interfaz (pide permisos de administrador).
-  appguard ui [--demo] [--tui] [--page inicio|targets|block|uninstall|activity|settings]
+  appguard ui [--demo] [--tui] [--page home|targets|block|uninstall|activity|settings]
                                    Igual; --demo usa datos simulados y no cambia nada,
                                    --tui abre la interfaz de texto en la consola.
   appguard setup [--quiet] [--no-desktop] [--no-tray]
@@ -37,6 +37,10 @@ func main() {
 	cmd := "ui"
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		cmd, args = strings.ToLower(args[0]), args[1:]
+	}
+	switch cmd {
+	case "help", "-h", "--help", "/?", "version", "--version":
+		attachConsole()
 	}
 	switch cmd {
 	case "help", "-h", "--help", "/?":
