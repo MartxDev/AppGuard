@@ -59,7 +59,7 @@ jobs:
         if: failure()
         run: |
           # Las líneas importantes como anotación (se ven sin abrir el registro).
-          msg=$(grep -E -- '--- FAIL|e2e_windows_test.go|panic|Error|error' e2e.log | tail -n 40 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+          msg=$(grep -E -- '--- FAIL|--- PASS|e2e_windows_test.go|panic' e2e.log | grep -v 'e2e_windows_test.go:[0-9]*:   {' | tail -n 60 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
           echo "::error title=e2e::$msg"
       - name: Registros de AppGuard
         if: always()

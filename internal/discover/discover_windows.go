@@ -454,6 +454,19 @@ func completeTarget(res *Result, env *Env, dirs, names []string, commonName stri
 			}
 		}
 	}
+	// También SOFTWARE\<carpeta> cuando la app tiene su propia carpeta en la
+	// raíz de Program Files o ProgramData (C:\Program Files\FooApp → FooApp);
+	// si está anidada (Google\Chrome\Application) el nombre no es de la app.
+	for _, d := range dirs {
+		parent := wpath.Dir(d)
+		if !wpath.Equal(parent, env.Roots.ProgramFiles) && !wpath.Equal(parent, env.Roots.ProgramFilesX86) &&
+			!wpath.Equal(parent, env.Roots.ProgramData) {
+			continue
+		}
+		if n := wpath.Base(d); len(n) >= 4 && !commonSegment(n) {
+			keyNames = append(keyNames, n)
+		}
+	}
 	for _, kn := range uniqFold(keyNames) {
 		for _, root := range []string{`HKLM\SOFTWARE\`, `HKLM\SOFTWARE\WOW6432Node\`, `HKCU\Software\`} {
 			k := root + kn
