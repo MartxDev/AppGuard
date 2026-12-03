@@ -343,7 +343,7 @@ func (w *setupWizard) progress(gtx C, working, done, doneBody string) D {
 		layout.Rigid(func(gtx C) D {
 			gtx.Constraints.Min.Y, gtx.Constraints.Max.Y = gtx.Dp(200), gtx.Dp(200)
 			return layout.Background{}.Layout(gtx,
-				func(gtx C) D { return frame(gtx, rgb(0x23272e), colBorderSoft, 8) },
+				func(gtx C) D { return frame(gtx, colLog, colBorderSoft, 8) },
 				func(gtx C) D {
 					gtx.Constraints.Min = gtx.Constraints.Max
 					return layout.UniformInset(10).Layout(gtx, func(gtx C) D {

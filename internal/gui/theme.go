@@ -15,28 +15,32 @@ import (
 	"gioui.org/widget/material"
 )
 
-// Paleta inspirada en el tema "One Dark" de Zed.
+// Paleta "grafito": negros y grises neutros (sin tinte azul), con el gris
+// plata como acento y colores de estado sobrios.
 var (
-	colBg           = rgb(0x282c33) // fondo del contenido
-	colSurface      = rgb(0x2f343e) // paneles, barra lateral, tarjetas
-	colChrome       = rgb(0x3b414d) // barra de título y de estado
-	colElevated     = rgb(0x30353f) // diálogos, paleta, toasts
-	colBorder       = rgb(0x464b57)
-	colBorderSoft   = rgb(0x363c46)
-	colElement      = rgb(0x2e343e)
-	colHover        = rgb(0x363c46)
-	colSelected     = rgb(0x454a56)
-	colText         = rgb(0xdce0e5)
-	colMuted        = rgb(0xa9afbc)
-	colPlaceholder  = rgb(0x7e8494)
-	colAccent       = rgb(0x74ade8)
-	colAccentStrong = rgb(0x5b9bf0)
-	colSuccess      = rgb(0xa1c181)
-	colWarning      = rgb(0xdec184)
-	colError        = rgb(0xd07277)
-	colInfo         = rgb(0x74ade8)
-	colShadow       = color.NRGBA{A: 0x70}
-	colScrim        = color.NRGBA{R: 0x10, G: 0x12, B: 0x16, A: 0xa0}
+	colBg           = rgb(0x131313) // fondo del contenido
+	colSurface      = rgb(0x191919) // paneles, barra lateral, tarjetas
+	colChrome       = rgb(0x0c0c0c) // barra de título y de estado
+	colElevated     = rgb(0x1c1c1c) // diálogos, paleta, toasts
+	colBorder       = rgb(0x2c2c2c)
+	colBorderSoft   = rgb(0x222222)
+	colElement      = rgb(0x1d1d1d) // botones y campos de texto
+	colHover        = rgb(0x262626)
+	colSelected     = rgb(0x2e2e2e)
+	colText         = rgb(0xe8e8e8)
+	colMuted        = rgb(0xa3a3a3)
+	colPlaceholder  = rgb(0x6b6b6b)
+	colAccent       = rgb(0xd6d6d6) // gris plata: botón principal, interruptores
+	colAccentHover  = rgb(0xf0f0f0)
+	colAccentStrong = rgb(0xffffff)
+	colOnAccent     = rgb(0x111111) // texto e iconos sobre el acento
+	colLog          = rgb(0x0e0e0e) // fondo de los registros
+	colSuccess      = rgb(0x8fbf7a)
+	colWarning      = rgb(0xd9b46c)
+	colError        = rgb(0xe0676b)
+	colInfo         = rgb(0x8fa6c4) // gris acero
+	colShadow       = color.NRGBA{A: 0xa0}
+	colScrim        = color.NRGBA{A: 0xb0}
 )
 
 func rgb(v uint32) color.NRGBA {

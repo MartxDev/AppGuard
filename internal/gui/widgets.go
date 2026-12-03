@@ -172,9 +172,9 @@ func (a *App) button(gtx C, c *widget.Clickable, label string, o btnOpts) D {
 	hover := c.Hovered() && !o.disabled
 	switch o.kind {
 	case btnPrimary:
-		fg, bg, border = rgb(0x10141a), colAccent, colAccent
+		fg, bg, border = colOnAccent, colAccent, colAccent
 		if hover {
-			bg, border = rgb(0x8bbcef), rgb(0x8bbcef)
+			bg, border = colAccentHover, colAccentHover
 		}
 	case btnDanger:
 		fg, bg, border = colError, alpha(colError, 0x18), alpha(colError, 0x70)
@@ -273,7 +273,7 @@ func (a *App) toggle(gtx C, b *widget.Bool, disabled bool) D {
 		if b.Value {
 			x = w - k - gtx.Dp(2)
 		}
-		knob := rgb(0xf2f4f7)
+		knob := colOnAccent
 		if !b.Value {
 			knob = colMuted
 		}
@@ -291,7 +291,7 @@ func (a *App) checkboxBox(gtx C, on, hover bool) D {
 	if on {
 		fillRect(gtx, colAccent, r, gtx.Dp(3))
 		off := op.Offset(image.Pt(gtx.Dp(1.5), gtx.Dp(1.5))).Push(gtx.Ops)
-		drawIcon(gtx, icCheck, 12, rgb(0x10141a))
+		drawIcon(gtx, icCheck, 12, colOnAccent)
 		off.Pop()
 	} else {
 		bg := colElement

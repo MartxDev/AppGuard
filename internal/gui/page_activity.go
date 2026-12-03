@@ -146,7 +146,7 @@ func (v *activityView) textList(gtx C, lines []string, empty string) D {
 		}
 	}
 	return layout.Background{}.Layout(gtx,
-		func(gtx C) D { return frame(gtx, rgb(0x23272e), colBorderSoft, 8) },
+		func(gtx C) D { return frame(gtx, colLog, colBorderSoft, 8) },
 		func(gtx C) D {
 			gtx.Constraints.Min = gtx.Constraints.Max
 			if len(ls) == 0 {

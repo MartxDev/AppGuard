@@ -245,7 +245,7 @@ func (v *runView) head(gtx C) D {
 func (v *runView) log(gtx C) D {
 	a := v.a
 	return layout.Background{}.Layout(gtx,
-		func(gtx C) D { return frame(gtx, rgb(0x23272e), colBorderSoft, 8) },
+		func(gtx C) D { return frame(gtx, colLog, colBorderSoft, 8) },
 		func(gtx C) D {
 			gtx.Constraints.Min = gtx.Constraints.Max
 			return layout.UniformInset(10).Layout(gtx, func(gtx C) D {
