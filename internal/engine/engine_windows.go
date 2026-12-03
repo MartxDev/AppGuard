@@ -25,6 +25,7 @@ import (
 	"appguard/internal/config"
 	"appguard/internal/discover"
 	"appguard/internal/enforce"
+	"appguard/internal/events"
 	"appguard/internal/logx"
 	"appguard/internal/proc"
 	"appguard/internal/rules"
@@ -55,7 +56,8 @@ type request struct {
 
 // Engine es el vigilante.
 type Engine struct {
-	log *logx.Logger
+	log    *logx.Logger
+	events *events.Writer
 
 	mu       sync.RWMutex
 	cfg      *config.Config
@@ -88,6 +90,7 @@ type Engine struct {
 func New(log *logx.Logger) *Engine {
 	return &Engine{
 		log:        log,
+		events:     events.NewWriter(config.EventsPath(), 0),
 		scanner:    proc.NewScanner(),
 		matched:    map[uint32]*matchInfo{},
 		reqCh:      make(chan request, 256),
@@ -301,6 +304,8 @@ func (e *Engine) scanOnce() {
 		res := proc.Kill(victims)
 		if len(res.Killed) > 0 {
 			e.log.Eventf(logx.Warn, "[%s] procesos finalizados: %s", c.t.DisplayName, strings.Join(res.Killed, ", "))
+			e.emit(events.Event{Kind: events.KindKill, TargetID: id, Target: c.t.DisplayName,
+				Detail: strings.Join(uniqueNames(res.Killed), ", "), Count: len(res.Killed)})
 			e.aggressiveUntil.Store(time.Now().Add(aggr).UnixNano())
 			e.stateMu.Lock()
 			st := e.state.Get(id)
@@ -415,6 +420,13 @@ func (e *Engine) handle(r request) {
 		SkipOfficial: time.Since(e.officialAt[t.ID]) < officialBackof,
 	}
 	rep := enforce.Enforce(t, opts)
+	if traces := nonProcess(ev); len(traces) > 0 {
+		e.emit(events.Event{Kind: events.KindRemoved, TargetID: t.ID, Target: t.DisplayName,
+			Detail: strings.Join(traces, "; "), Count: len(traces)})
+	} else if len(rep.Killed) > 0 {
+		e.emit(events.Event{Kind: events.KindKill, TargetID: t.ID, Target: t.DisplayName,
+			Detail: strings.Join(uniqueNames(rep.Killed), ", "), Count: len(rep.Killed)})
+	}
 	now := time.Now()
 	e.lastRun[t.ID] = now
 	if rep.OfficialRan {
@@ -442,6 +454,41 @@ func (e *Engine) handle(r request) {
 	e.dirty = true
 	e.stateMu.Unlock()
 	e.saveState()
+}
+
+// emit publica un evento para el agente de avisos (sin bloquear el motor).
+func (e *Engine) emit(ev events.Event) {
+	if err := e.events.Append(ev); err != nil {
+		e.log.Debugf("no se pudo escribir el evento: %v", err)
+	}
+}
+
+// uniqueNames reduce "foo.exe (123)" a nombres de exe sin repetir.
+func uniqueNames(killed []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, k := range killed {
+		n := k
+		if i := strings.Index(n, " ("); i > 0 {
+			n = n[:i]
+		}
+		if !seen[strings.ToLower(n)] {
+			seen[strings.ToLower(n)] = true
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// nonProcess devuelve los rastros que no son procesos en ejecución.
+func nonProcess(ev []string) []string {
+	var out []string
+	for _, x := range ev {
+		if !strings.HasPrefix(x, "proceso ") {
+			out = append(out, x)
+		}
+	}
+	return out
 }
 
 func onlyFolders(ev []string) bool {

@@ -43,5 +43,8 @@ func LogDir() string { return wpath.Join(DataDir(), "logs") }
 // LogPath es el log principal.
 func LogPath() string { return wpath.Join(LogDir(), "appguard.log") }
 
+// EventsPath es el canal de eventos del servicio para los avisos.
+func EventsPath() string { return wpath.Join(LogDir(), "events.jsonl") }
+
 // BackupDir es la carpeta de copias de seguridad del registro.
 func BackupDir() string { return wpath.Join(DataDir(), "backups") }
