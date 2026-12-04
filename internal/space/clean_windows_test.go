@@ -211,3 +211,65 @@ func TestCopyVerified(t *testing.T) {
 		t.Error("no debe sobrescribir")
 	}
 }
+
+// Mover una carpeta: lo que aparece o cambia mientras se copia no se borra
+// del original (no está en la copia).
+func TestMoveTreeKeepsWhatChangesDuringCopy(t *testing.T) {
+	tmp := t.TempDir()
+	src := filepath.Join(tmp, "C", "Viejo")
+	dst := filepath.Join(tmp, "D", "Movido desde C", "Viejo")
+	write(t, filepath.Join(src, "a.bin"), strings.Repeat("a", 9000), 48*time.Hour)
+	write(t, filepath.Join(src, "sub", "b.bin"), strings.Repeat("b", 9000), 48*time.Hour)
+	write(t, filepath.Join(src, "sub", "c.bin"), strings.Repeat("c", 9000), 48*time.Hour)
+	if err := os.MkdirAll(filepath.Join(src, "vacía"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	files, dirs, links := listTree(src)
+	if links || len(files) != 3 || len(dirs) != 2 {
+		t.Fatalf("listado: %d archivos, %d carpetas, enlaces=%v", len(files), len(dirs), links)
+	}
+	afterCopy = func() {
+		write(t, filepath.Join(src, "sub", "nuevo.txt"), "apareció durante la copia", 0)
+		write(t, filepath.Join(src, "a.bin"), strings.Repeat("A", 9001), 0)
+	}
+	defer func() { afterCopy = nil }()
+	err := moveTree(context.Background(), src, dst, files, dirs)
+	if err == nil {
+		t.Fatal("debería avisar de que quedan archivos en el original")
+	}
+	for _, p := range []string{filepath.Join(src, "sub", "nuevo.txt"), filepath.Join(src, "a.bin")} {
+		if !exists(p) {
+			t.Fatalf("¡se ha borrado %s, que no estaba en la copia!", p)
+		}
+	}
+	if exists(filepath.Join(src, "sub", "b.bin")) || exists(filepath.Join(src, "vacía")) {
+		t.Error("lo copiado y sin cambios debería haberse quitado del original")
+	}
+	for _, p := range []string{filepath.Join(dst, "a.bin"), filepath.Join(dst, "sub", "b.bin"), filepath.Join(dst, "sub", "c.bin"), filepath.Join(dst, "vacía")} {
+		if !exists(p) {
+			t.Errorf("falta en la copia: %s", p)
+		}
+	}
+
+	// Sin cambios: se mueve entera.
+	src2 := filepath.Join(tmp, "C", "Otro")
+	dst2 := filepath.Join(tmp, "D", "Movido desde C", "Otro")
+	write(t, filepath.Join(src2, "x", "y.bin"), strings.Repeat("y", 5000), 48*time.Hour)
+	files, dirs, _ = listTree(src2)
+	if err := moveTree(context.Background(), src2, dst2, files, dirs); err != nil {
+		t.Fatal(err)
+	}
+	if exists(src2) || !exists(filepath.Join(dst2, "x", "y.bin")) {
+		t.Error("debería haberse movido entera")
+	}
+}
+
+func TestListTreeSeesLinks(t *testing.T) {
+	tmp := t.TempDir()
+	dir := filepath.Join(tmp, "carpeta")
+	write(t, filepath.Join(dir, "a.txt"), "x", 0)
+	junction(t, filepath.Join(dir, "enlace"), tmp)
+	if _, _, links := listTree(dir); !links {
+		t.Error("debería ver la unión")
+	}
+}

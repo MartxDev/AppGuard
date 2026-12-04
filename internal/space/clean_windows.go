@@ -481,6 +481,9 @@ func (c *cleaner) moveFile(src, dest string, fi fs.FileInfo) (string, error) {
 	if err := copyVerified(c.ctx, src, dst, fi); err != nil {
 		return "", err
 	}
+	if !unchanged(src, fi) {
+		return dst, fmt.Errorf("copiado a %s, pero el original cambió mientras se copiaba: se dejan los dos", dst)
+	}
 	if err := removeFile(src); err != nil {
 		return dst, fmt.Errorf("copiado a %s, pero no se pudo borrar el original: %v", dst, err)
 	}
@@ -572,8 +575,27 @@ func (c *cleaner) moveDir(src, dest string, info sweepResult) error {
 	}
 	// Una carpeta con enlaces o uniones dentro no se mueve (no se sabe a
 	// dónde apuntan después).
-	var files []string
-	var links bool
+	files, dirs, links := listTree(src)
+	if links {
+		return skip("tiene enlaces o carpetas sin acceso dentro")
+	}
+	if c.dry {
+		return nil
+	}
+	return moveTree(c.ctx, src, dst, files, dirs)
+}
+
+// treeFile es un archivo de una carpeta listada con listTree.
+type treeFile struct {
+	path string
+	fi   fs.FileInfo
+}
+
+// listTree lista una carpeta sin seguir enlaces: sus archivos y sus
+// subcarpetas (cada una antes que las que tiene dentro). links indica que
+// dentro hay enlaces, uniones, algo que no es un archivo normal o carpetas
+// que no se pueden leer.
+func listTree(root string) (files []treeFile, dirs []string, links bool) {
 	var walk func(dir string)
 	walk = func(dir string) {
 		ents, err := os.ReadDir(dir)
@@ -588,19 +610,37 @@ func (c *cleaner) moveDir(src, dest string, info sweepResult) error {
 				continue
 			}
 			if e.IsDir() {
+				dirs = append(dirs, p)
 				walk(p)
-			} else {
-				files = append(files, p)
+				continue
 			}
+			fi, err := os.Lstat(p)
+			if err != nil || !fi.Mode().IsRegular() {
+				links = true
+				continue
+			}
+			files = append(files, treeFile{p, fi})
 		}
 	}
-	walk(src)
-	if links {
-		return skip("tiene enlaces o carpetas sin acceso dentro")
-	}
-	if c.dry {
-		return nil
-	}
+	walk(root)
+	return files, dirs, links
+}
+
+// unchanged indica que el archivo sigue exactamente como estaba (mismo
+// tamaño y misma fecha de modificación).
+func unchanged(path string, was fs.FileInfo) bool {
+	fi, err := os.Lstat(path)
+	return err == nil && fi.Mode().IsRegular() && fi.Size() == was.Size() && fi.ModTime().Equal(was.ModTime())
+}
+
+// afterCopy, solo en las pruebas, se llama entre la copia y el borrado.
+var afterCopy func()
+
+// moveTree copia la carpeta src a dst comprobando cada archivo y luego borra
+// del original solo lo que se ha copiado y no ha cambiado desde entonces:
+// lo que aparezca o cambie mientras tanto se queda donde estaba. Si la copia
+// falla o se cancela, se quita lo copiado y el original no se toca.
+func moveTree(ctx context.Context, src, dst string, files []treeFile, dirs []string) error {
 	created := dst
 	for wpath.Dir(created) != "" {
 		if _, err := os.Lstat(wpath.Dir(created)); err == nil {
@@ -612,32 +652,50 @@ func (c *cleaner) moveDir(src, dest string, info sweepResult) error {
 		os.RemoveAll(created)
 		return err
 	}
+	if err := os.MkdirAll(dst, 0o755); err != nil {
+		return fail(err)
+	}
+	for _, d := range dirs {
+		rel, _ := wpath.Rel(d, src)
+		if err := os.MkdirAll(join(dst, rel), 0o755); err != nil {
+			return fail(err)
+		}
+	}
+	copied := make([]treeFile, 0, len(files))
 	for _, f := range files {
-		rel, _ := wpath.Rel(f, src)
+		rel, _ := wpath.Rel(f.path, src)
 		to := join(dst, rel)
-		fi, err := os.Lstat(f)
+		fi, err := os.Lstat(f.path)
 		if err != nil {
 			return fail(err)
 		}
 		if err := os.MkdirAll(wpath.Dir(to), 0o755); err != nil {
 			return fail(err)
 		}
-		if err := copyVerified(c.ctx, f, to, fi); err != nil {
-			return fail(fmt.Errorf("%s: %v", f, err))
+		if err := copyVerified(ctx, f.path, to, fi); err != nil {
+			return fail(fmt.Errorf("%s: %w", f.path, err))
+		}
+		copied = append(copied, treeFile{f.path, fi})
+	}
+	if afterCopy != nil {
+		afterCopy()
+	}
+	// Todo copiado y comprobado: se borra del original lo copiado que sigue
+	// igual, y luego las carpetas que hayan quedado vacías.
+	kept := 0
+	for _, f := range copied {
+		if !unchanged(f.path, f.fi) || removeFile(f.path) != nil {
+			kept++
 		}
 	}
-	if len(files) == 0 {
-		if err := os.MkdirAll(dst, 0o755); err != nil {
-			return fail(err)
-		}
-	}
-	// Todo copiado y comprobado: ahora se borra el original.
-	var r sweepResult
-	if !sweep(c.ctx, src, sweepRule{Recursive: true, RemoveDirs: true}, c.vol.Cluster, c.now, removeFile, &r) {
-		return fmt.Errorf("copiado a %s, pero quedan archivos del original (en uso)", dst)
+	for i := len(dirs) - 1; i >= 0; i-- {
+		_ = os.Remove(dirs[i]) // solo se quita si está vacía
 	}
 	if err := os.Remove(src); err != nil {
-		return fmt.Errorf("copiado a %s, pero no se pudo borrar la carpeta original: %v", dst, err)
+		if kept > 0 {
+			return fmt.Errorf("copiado a %s; %d archivos del original se dejan en su sitio (en uso o cambiados mientras se copiaba)", dst, kept)
+		}
+		return fmt.Errorf("copiado a %s, pero en %s ha aparecido algo nuevo mientras se copiaba: se deja ahí", dst, src)
 	}
 	return nil
 }
