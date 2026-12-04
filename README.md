@@ -126,9 +126,11 @@ Arriba se ve la **estimación** con lo marcado: cuánto bajará el disco ahora, 
 Salvaguardas:
 
 - Solo se limpian **ubicaciones conocidas** de una lista cerrada; cada elemento se vuelve a validar contra esas reglas justo antes de tocarlo, y se salta si ha cambiado desde el análisis.
-- Tus archivos van a la **Papelera** por defecto. Lo que no cabe en ella no se borra (salvo que elijas *Definitivo*).
+- Tus archivos van a la **Papelera** por defecto. Se cuenta lo que ya tiene y lo que se le va enviando: lo que no cabe se salta, no se borra (salvo que elijas *Definitivo*), porque al llenarse Windows borra para siempre lo más antiguo.
 - Nunca se siguen enlaces ni uniones de carpetas; los duplicados se vuelven a comparar enteros antes de borrar la copia, y la que se conserva tiene que seguir en su sitio.
-- Mover = copiar, comprobar la copia con SHA-256 y solo entonces borrar el original (a `Movido desde C` en el disco destino).
+- Mover = copiar, comprobar la copia con SHA-256 y solo entonces borrar del original lo copiado que no haya cambiado mientras tanto (a `Movido desde C` en el disco destino). No se mueve ni se comprime una carpeta con enlaces o uniones dentro.
+- Docker: cada imagen sin usar se borra por separado y solo si sigue siendo la misma que en el análisis (nunca `image prune --all`); los contenedores parados, después.
+- **Cancelar** se detiene al terminar el elemento en curso: nada se queda a medio borrar (lo que se esté copiando se descarta).
 - No se proponen carpetas de programas ni de herramientas (`.vscode`, `.gradle`, `.android`…), ni archivos de proyectos de código como duplicados; las cachés de apps abiertas se excluyen.
 - Si a un disco le queda **poco espacio** (menos de 5 GB, o menos del 10 % y de 25 GB), la bandeja avisa como mucho una vez al día por disco; el aviso abre esta sección.
 
