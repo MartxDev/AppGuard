@@ -1,0 +1,213 @@
+//go:build windows
+
+package space
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"appguard/internal/safety"
+	"appguard/internal/wpath"
+)
+
+func write(t *testing.T, p string, data string, age time.Duration) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(data), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if age > 0 {
+		old := time.Now().Add(-age)
+		if err := os.Chtimes(p, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func junction(t *testing.T, link, target string) {
+	t.Helper()
+	if out, err := exec.Command("cmd", "/c", "mklink", "/J", link, target).CombinedOutput(); err != nil {
+		t.Skipf("no se puede crear una unión: %v %s", err, out)
+	}
+}
+
+func exists(p string) bool { _, err := os.Lstat(p); return err == nil }
+
+// Las fechas de creación de un archivo recién creado son de ahora: para
+// probar la antigüedad se usa una regla sin edad mínima o archivos nuevos.
+func TestSweepNeverFollowsLinks(t *testing.T) {
+	tmp := t.TempDir()
+	dir := filepath.Join(tmp, "cache")
+	target := filepath.Join(tmp, "importante")
+	write(t, filepath.Join(target, "datos.txt"), "no tocar", 0)
+	write(t, filepath.Join(dir, "a.bin"), strings.Repeat("x", 5000), 0)
+	write(t, filepath.Join(dir, "sub", "b.bin"), strings.Repeat("y", 5000), 0)
+	junction(t, filepath.Join(dir, "enlace"), target)
+
+	var r sweepResult
+	empty := sweep(context.Background(), dir, sweepRule{Recursive: true, RemoveDirs: true}, 4096, time.Now(), removeFile, &r)
+	if empty {
+		t.Error("con el enlace dentro la carpeta no queda vacía")
+	}
+	if r.Files != 2 || exists(filepath.Join(dir, "a.bin")) || exists(filepath.Join(dir, "sub")) {
+		t.Errorf("debería borrar a.bin y sub: %+v", r)
+	}
+	if !exists(filepath.Join(dir, "enlace")) || !exists(filepath.Join(target, "datos.txt")) {
+		t.Fatal("el enlace y su destino deben seguir ahí")
+	}
+	r = sweepResult{}
+	if !sweep(context.Background(), dir, sweepRule{Recursive: true, RemoveDirs: true, RemoveLinks: true}, 4096, time.Now(), removeFile, &r) {
+		t.Error("quitando el enlace la carpeta debería quedar vacía")
+	}
+	if exists(filepath.Join(dir, "enlace")) {
+		t.Error("el enlace debería haberse quitado")
+	}
+	if !exists(filepath.Join(target, "datos.txt")) {
+		t.Fatal("¡se ha borrado el destino del enlace!")
+	}
+}
+
+func TestSweepAgeAndPattern(t *testing.T) {
+	tmp := t.TempDir()
+	write(t, filepath.Join(tmp, "thumbcache_1.db"), "x", 0)
+	write(t, filepath.Join(tmp, "iconcache_1.db"), "x", 0)
+	var r sweepResult
+	sweep(context.Background(), tmp, sweepRule{Pattern: "thumbcache_*.db"}, 4096, time.Now(), nil, &r)
+	if r.Files != 1 {
+		t.Errorf("patrón: %+v", r)
+	}
+	r = sweepResult{}
+	sweep(context.Background(), tmp, sweepRule{MinAge: day}, 4096, time.Now(), removeFile, &r)
+	if r.Files != 0 || !exists(filepath.Join(tmp, "iconcache_1.db")) {
+		t.Errorf("no debe borrar archivos recientes: %+v", r)
+	}
+}
+
+// fakeEnv crea un perfil de usuario de mentira dentro de tmp.
+func fakeEnv(t *testing.T, tmp string) (Env, string) {
+	prof := filepath.Join(tmp, "Users", "ana")
+	if err := os.MkdirAll(prof, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r := safety.DefaultRoots()
+	r.SystemDrive = wpath.Norm(filepath.VolumeName(tmp) + `\`)
+	r.UsersDir = filepath.Join(tmp, "Users")
+	r.Profiles = []string{prof}
+	return Env{Roots: r, Profiles: []Profile{{Dir: prof, Name: "ana"}}}, prof
+}
+
+func planFor(tmp string, items ...PlanItem) Plan {
+	return Plan{Volume: Volume{Root: wpath.Norm(filepath.VolumeName(tmp) + `\`)}, Items: items}
+}
+
+func TestCleanDirChecksChanges(t *testing.T) {
+	tmp := t.TempDir()
+	env, prof := fakeEnv(t, tmp)
+	old := filepath.Join(prof, "Documents", "Viejo")
+	write(t, filepath.Join(old, "a.bin"), strings.Repeat("a", 10000), 0)
+	write(t, filepath.Join(old, "sub", "b.bin"), strings.Repeat("b", 10000), 0)
+	info := treeInfo(context.Background(), old, 4096)
+
+	// Algo ha cambiado dentro después del «análisis»: no se toca.
+	stale := PlanItem{Category: CatIdle, Action: ActDelete, Item: Item{Path: old, Personal: true,
+		Op: Op{Kind: OpDir, Path: old, ModTime: info.Latest.Add(-time.Hour)}}}
+	res := cleanWith(context.Background(), planFor(tmp, stale), CleanOptions{}, env)
+	if len(res.Skipped) != 1 || !exists(filepath.Join(old, "a.bin")) {
+		t.Fatalf("debería saltarse: %+v", res)
+	}
+	// Simulación: no toca nada.
+	ok := stale
+	ok.Item.Op.ModTime = info.Latest
+	res = cleanWith(context.Background(), planFor(tmp, ok), CleanOptions{Dry: true}, env)
+	if res.Counted != info.Bytes || !exists(filepath.Join(old, "a.bin")) {
+		t.Fatalf("simulación: %+v", res)
+	}
+	// De verdad (borrado definitivo, sin Papelera).
+	res = cleanWith(context.Background(), planFor(tmp, ok), CleanOptions{}, env)
+	if len(res.Errors) > 0 || len(res.Skipped) > 0 || exists(old) {
+		t.Fatalf("debería borrarse: %+v", res)
+	}
+	if res.Files != 2 || res.Counted != info.Bytes {
+		t.Errorf("recuento: %+v (esperaba %d)", res, info.Bytes)
+	}
+}
+
+func TestCleanRefusesOutsideRules(t *testing.T) {
+	tmp := t.TempDir()
+	env, prof := fakeEnv(t, tmp)
+	appdata := filepath.Join(prof, "AppData", "Roaming", "App")
+	write(t, filepath.Join(appdata, "datos.db"), "x", 0)
+	docs := filepath.Join(prof, "Documents")
+	write(t, filepath.Join(docs, "carta.txt"), "x", 0)
+	items := []PlanItem{
+		{Action: ActDelete, Item: Item{Op: Op{Kind: OpDir, Path: appdata}}},
+		{Action: ActDelete, Item: Item{Op: Op{Kind: OpDir, Path: docs}}},
+		{Action: ActDelete, Item: Item{Op: Op{Kind: OpDir, Path: prof}}},
+		{Action: ActDelete, Item: Item{Op: Op{Kind: OpContents, Path: docs}}},
+		{Action: ActDelete, Item: Item{Op: Op{Kind: OpFile, Path: filepath.Join(appdata, "datos.db"), Size: 1}}},
+	}
+	res := cleanWith(context.Background(), planFor(tmp, items...), CleanOptions{}, env)
+	if len(res.Skipped) != len(items) {
+		t.Errorf("todo debería rechazarse: %+v", res)
+	}
+	if !exists(filepath.Join(appdata, "datos.db")) || !exists(filepath.Join(docs, "carta.txt")) {
+		t.Fatal("¡se ha borrado algo que no se debía!")
+	}
+}
+
+func TestCleanDuplicate(t *testing.T) {
+	tmp := t.TempDir()
+	env, prof := fakeEnv(t, tmp)
+	keep := filepath.Join(prof, "Pictures", "foto.jpg")
+	dup := filepath.Join(prof, "Downloads", "foto.jpg")
+	data := strings.Repeat("foto", 5000)
+	write(t, keep, data, 0)
+	write(t, dup, data, 0)
+	h, err := HashFile(context.Background(), dup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fi, _ := os.Stat(dup)
+	it := func() PlanItem {
+		return PlanItem{Category: CatDuplicates, Action: ActDelete, Item: Item{Path: dup, Personal: true,
+			Op: Op{Kind: OpFile, Path: dup, Size: fi.Size(), ModTime: fi.ModTime(), Keep: keep, Hash: h}}}
+	}
+	// Si la copia que se conserva cambia (mismo tamaño, otro contenido), no se borra.
+	write(t, keep, strings.Repeat("otra", 5000), 0)
+	res := cleanWith(context.Background(), planFor(tmp, it()), CleanOptions{}, env)
+	if len(res.Skipped) != 1 || !exists(dup) {
+		t.Fatalf("debería saltarse: %+v", res)
+	}
+	write(t, keep, data, 0)
+	res = cleanWith(context.Background(), planFor(tmp, it()), CleanOptions{}, env)
+	if len(res.Skipped) > 0 || len(res.Errors) > 0 || exists(dup) || !exists(keep) {
+		t.Fatalf("debería borrar solo la copia: %+v", res)
+	}
+}
+
+func TestCopyVerified(t *testing.T) {
+	tmp := t.TempDir()
+	src := filepath.Join(tmp, "a.bin")
+	write(t, src, strings.Repeat("z", 3<<20), 48*time.Hour)
+	fi, _ := os.Stat(src)
+	dst := filepath.Join(tmp, "b.bin")
+	if err := copyVerified(context.Background(), src, dst, fi); err != nil {
+		t.Fatal(err)
+	}
+	a, _ := HashFile(context.Background(), src)
+	b, _ := HashFile(context.Background(), dst)
+	dfi, _ := os.Stat(dst)
+	if a != b || !dfi.ModTime().Equal(fi.ModTime()) || exists(dst+".appguard-tmp") {
+		t.Error("la copia no es idéntica o no conserva la fecha")
+	}
+	if err := copyVerified(context.Background(), src, dst, fi); err == nil {
+		t.Error("no debe sobrescribir")
+	}
+}
