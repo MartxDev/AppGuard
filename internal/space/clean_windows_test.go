@@ -4,6 +4,7 @@ package space
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -282,5 +283,23 @@ func TestReserveBin(t *testing.T) {
 	c = &cleaner{binCap: 0, binKnown: true, binLeft: 1 << 40}
 	if c.reserveBin(1) == nil {
 		t.Error("sin Papelera (borrado directo configurado) no se envía nada")
+	}
+}
+
+// Comprimir una carpeta con una unión dentro se salta (compact /s podría
+// seguirla); se prueba en simulación, sin llegar a ejecutar compact.
+func TestCompressRefusesLinks(t *testing.T) {
+	tmp := t.TempDir()
+	dir := filepath.Join(tmp, "logs")
+	write(t, filepath.Join(dir, "a.log"), strings.Repeat("l", 5000), 0)
+	c := &cleaner{ctx: context.Background(), dry: true, vol: Volume{FS: "NTFS", Cluster: 4096}}
+	if _, err := c.compress(dir, true, 8192); err != nil {
+		t.Fatalf("sin enlaces debería poder comprimirse: %v", err)
+	}
+	junction(t, filepath.Join(dir, "enlace"), tmp)
+	_, err := c.compress(dir, true, 8192)
+	var sk skipErr
+	if !errors.As(err, &sk) {
+		t.Fatalf("con una unión dentro debería saltarse: %v", err)
 	}
 }

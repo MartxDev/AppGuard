@@ -739,6 +739,13 @@ func (c *cleaner) compress(path string, dir bool, before int64) (int64, error) {
 	if !strings.EqualFold(c.vol.FS, "NTFS") {
 		return 0, skip("el disco no es NTFS")
 	}
+	// compact /s recorre la carpeta entera: con enlaces o uniones dentro
+	// podría comprimir archivos de fuera (de un programa, por ejemplo).
+	if dir {
+		if _, _, links := listTree(path); links {
+			return 0, skip("tiene enlaces o carpetas sin acceso dentro: no se comprime")
+		}
+	}
 	if c.dry {
 		return 0, nil
 	}
