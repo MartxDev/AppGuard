@@ -43,6 +43,9 @@ type cleaner struct {
 	// se ha medido.
 	binLeft  int64
 	binKnown bool
+	// elevated: con permisos de administrador (sin ellos, las Papeleras de
+	// otras cuentas no se pueden leer, y el análisis tampoco las cuenta).
+	elevated bool
 }
 
 // outcome es lo que ha hecho un elemento.
@@ -72,7 +75,8 @@ func cleanWith(ctx context.Context, plan Plan, opts CleanOptions, env Env) Resul
 		log(false, res.Errors[0])
 		return res
 	}
-	c := &cleaner{ctx: ctx, hold: context.WithoutCancel(ctx), env: env, vol: vol, dry: opts.Dry, log: log, binCap: BinCapacity(vol), now: time.Now(), res: &res}
+	c := &cleaner{ctx: ctx, hold: context.WithoutCancel(ctx), env: env, vol: vol, dry: opts.Dry, log: log, binCap: BinCapacity(vol), now: time.Now(), res: &res,
+		elevated: winutil.IsElevated()}
 	before, _ := FreeSpace(vol.Root)
 	steps := map[string]int{}
 	for i, pi := range plan.Items {
@@ -272,7 +276,9 @@ func (c *cleaner) emptyBin() (outcome, error) {
 	for _, d := range binDirs(c.vol.Root) {
 		ents, err := os.ReadDir(d)
 		if err != nil {
-			fails(err)
+			if c.elevated || !errors.Is(err, fs.ErrPermission) {
+				fails(err)
+			}
 			continue
 		}
 		for _, e := range ents {

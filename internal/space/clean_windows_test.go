@@ -322,6 +322,12 @@ func TestEmptyBinReportsFailures(t *testing.T) {
 	if _, err := os.ReadDir(sid); err == nil {
 		t.Skip("se sigue pudiendo leer (¿privilegio de copia de seguridad?)")
 	}
+	// Sin permisos de administrador es lo esperado (el análisis tampoco la
+	// cuenta); con ellos, es un fallo y se dice.
+	if _, err := c.emptyBin(); err != nil {
+		t.Errorf("sin permisos no es un fallo: %v", err)
+	}
+	c.elevated = true
 	if _, err := c.emptyBin(); err == nil {
 		t.Error("debería avisar de que no se ha podido vaciar")
 	}
