@@ -368,7 +368,11 @@ func (c *cleaner) file(pi PlanItem) (outcome, error) {
 	if err != nil {
 		return outcome{}, err
 	}
-	if links, _, err := fileIdentity(op.Path); err != nil || links > 1 {
+	links, _, err := fileIdentity(op.Path)
+	if err != nil {
+		return outcome{}, skip("no se puede abrir: %v", err)
+	}
+	if links > 1 {
 		return outcome{}, skip("tiene enlaces duros: borrarlo no libera espacio")
 	}
 	attrs, _, _, _ := attrsOf(fi)
