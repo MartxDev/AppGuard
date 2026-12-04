@@ -430,7 +430,7 @@ func (c *cleaner) file(pi PlanItem) (outcome, error) {
 		}
 		return outcome{moved: alloc, files: 1}, nil
 	case ActCompress:
-		freed, err := c.compress(op.Path, false, alloc)
+		freed, err := c.compress(op.Path, false, alloc, itemBytes(pi.Item, ActCompress))
 		return outcome{bytes: freed, files: 1}, err
 	}
 	return outcome{}, skip("acción no válida")
@@ -502,7 +502,7 @@ func (c *cleaner) dir(pi PlanItem) (outcome, error) {
 		}
 		return outcome{moved: info.Bytes, files: info.Files}, nil
 	case ActCompress:
-		freed, err := c.compress(op.Path, true, info.Bytes)
+		freed, err := c.compress(op.Path, true, info.Bytes, itemBytes(pi.Item, ActCompress))
 		return outcome{bytes: freed, files: info.Files}, err
 	}
 	return outcome{}, skip("acción no válida")
@@ -779,7 +779,9 @@ func moveTree(ctx context.Context, src, dst string, files []treeFile, dirs []str
 // ---------------------------------------------------------------------------
 // Comprimir (compresión NTFS: se siguen abriendo igual)
 
-func (c *cleaner) compress(path string, dir bool, before int64) (int64, error) {
+// compress comprime con NTFS y devuelve lo liberado (medido); al simular,
+// lo estimado en el análisis (est).
+func (c *cleaner) compress(path string, dir bool, before, est int64) (int64, error) {
 	if !strings.EqualFold(c.vol.FS, "NTFS") {
 		return 0, skip("el disco no es NTFS")
 	}
@@ -791,7 +793,7 @@ func (c *cleaner) compress(path string, dir bool, before int64) (int64, error) {
 		}
 	}
 	if c.dry {
-		return 0, nil
+		return est, nil
 	}
 	exe := winutil.System32("compact.exe")
 	var cmd *exec.Cmd

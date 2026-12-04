@@ -293,11 +293,12 @@ func TestCompressRefusesLinks(t *testing.T) {
 	dir := filepath.Join(tmp, "logs")
 	write(t, filepath.Join(dir, "a.log"), strings.Repeat("l", 5000), 0)
 	c := &cleaner{ctx: context.Background(), dry: true, vol: Volume{FS: "NTFS", Cluster: 4096}}
-	if _, err := c.compress(dir, true, 8192); err != nil {
-		t.Fatalf("sin enlaces debería poder comprimirse: %v", err)
+	// Al simular cuenta lo estimado (antes salía 0 B).
+	if n, err := c.compress(dir, true, 8192, 3000); err != nil || n != 3000 {
+		t.Fatalf("sin enlaces debería poder comprimirse (estimado 3000): %d %v", n, err)
 	}
 	junction(t, filepath.Join(dir, "enlace"), tmp)
-	_, err := c.compress(dir, true, 8192)
+	_, err := c.compress(dir, true, 8192, 3000)
 	var sk skipErr
 	if !errors.As(err, &sk) {
 		t.Fatalf("con una unión dentro debería saltarse: %v", err)
