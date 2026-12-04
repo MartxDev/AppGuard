@@ -163,7 +163,13 @@ type Notifications struct {
 	BlockedLaunch bool `json:"blockedLaunch"`
 	// Removals: avisar cuando se detecta y elimina una reinstalación.
 	Removals bool `json:"removals"`
+	// LowSpace: avisar cuando a un disco le queda poco espacio (nil = sí,
+	// para que las configuraciones anteriores lo tengan activado).
+	LowSpace *bool `json:"lowSpace,omitempty"`
 }
+
+// WantsLowSpace indica si hay que avisar de poco espacio en disco.
+func (n Notifications) WantsLowSpace() bool { return n.LowSpace == nil || *n.LowSpace }
 
 // DefaultNotifications activa todos los avisos.
 func DefaultNotifications() Notifications {

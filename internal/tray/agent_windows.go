@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unsafe"
 
@@ -22,6 +23,7 @@ import (
 	"appguard/internal/config"
 	"appguard/internal/events"
 	"appguard/internal/logx"
+	"appguard/internal/space"
 	"appguard/internal/wpath"
 )
 
@@ -39,7 +41,7 @@ const (
 
 // Options configura el agente.
 type Options struct {
-	// Open abre la interfaz en una página ("", "activity", "settings").
+	// Open abre la interfaz en una página ("", "activity", "settings", "space").
 	Open func(page string)
 	// Poll es cada cuánto se miran los eventos (1 s por defecto).
 	Poll time.Duration
@@ -62,6 +64,8 @@ type agent struct {
 	// balloon recibe lo que Windows dice del último aviso (solo en TestNote).
 	balloon chan uint32
 	class   string
+	// checkingSpace: hay una comprobación de espacio en curso.
+	checkingSpace atomic.Bool
 }
 
 // LogPath es el registro del agente (en el perfil del usuario: el agente no
@@ -378,6 +382,7 @@ func (a *agent) watch(stop <-chan struct{}) {
 	sc := &settingsCache{path: config.ConfigPath()}
 	tick := time.NewTicker(a.opts.Poll)
 	defer tick.Stop()
+	nextSpace := time.Now().Add(lowSpaceFirst)
 	for {
 		select {
 		case <-stop:
@@ -387,6 +392,15 @@ func (a *agent) watch(stop <-chan struct{}) {
 		cfg := sc.get()
 		n := cfg.Notify()
 		now := time.Now()
+		if now.After(nextSpace) {
+			nextSpace = now.Add(lowSpaceEvery)
+			if n.Enabled && n.WantsLowSpace() && !a.paused() && a.checkingSpace.CompareAndSwap(false, true) {
+				go func() {
+					defer a.checkingSpace.Store(false)
+					a.checkLowSpace(now)
+				}()
+			}
+		}
 		if lines, err := evT.Poll(); err == nil {
 			for _, l := range lines {
 				e, ok := events.Parse(l)
@@ -417,6 +431,44 @@ func (a *agent) watch(stop <-chan struct{}) {
 			continue // se descartan (no se acumulan para después)
 		}
 		a.post(compose(due))
+	}
+}
+
+// Comprobación de poco espacio: la primera poco después de iniciar sesión y
+// luego cada media hora; como mucho un aviso al día por disco.
+const (
+	lowSpaceFirst = 2 * time.Minute
+	lowSpaceEvery = 30 * time.Minute
+)
+
+func lowSpacePath() string { return wpath.Join(wpath.Dir(LogPath()), "lowspace.json") }
+
+func (a *agent) checkLowSpace(now time.Time) {
+	vols, err := space.Volumes()
+	if err != nil {
+		a.log.Warnf("no se pudo leer el espacio de los discos: %v", err)
+		return
+	}
+	path := lowSpacePath()
+	st := space.LoadLowSpace(path)
+	due := space.LowSpaceDue(vols, st, now)
+	if len(due) == 0 {
+		return
+	}
+	if err := space.SaveLowSpace(path, st); err != nil {
+		a.log.Warnf("no se pudo guardar el estado de los avisos de espacio: %v", err)
+	}
+	for _, v := range due {
+		a.log.Infof("poco espacio en %s: %s libres de %s", v.Letter(), space.FormatBytes(v.Free), space.FormatBytes(v.Total))
+		a.post(lowSpaceNote(v))
+	}
+}
+
+func lowSpaceNote(v space.Volume) note {
+	return note{
+		title: "Queda poco espacio en " + v.Letter(),
+		body:  fmt.Sprintf("Solo %s libres de %s. Pulsa para ver qué se puede liberar sin riesgo.", space.FormatBytes(v.Free), space.FormatBytes(v.Total)),
+		page:  "space",
 	}
 }
 

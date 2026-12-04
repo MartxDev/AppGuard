@@ -20,9 +20,9 @@ type settingsView struct {
 	loaded bool
 	cfg    *config.Config
 
-	nEnabled, nKills, nBlocked, nRemovals widget.Bool
-	tray                                  widget.Bool
-	saving                                bool
+	nEnabled, nKills, nBlocked, nRemovals, nLowSpace widget.Bool
+	tray                                             widget.Bool
+	saving                                           bool
 
 	svcInstall, svcStart, svcStop, svcRemove widget.Clickable
 	svcBusy                                  string
@@ -59,6 +59,7 @@ func (v *settingsView) load() {
 			v.cfg = cfg
 			n := cfg.Notify()
 			v.nEnabled.Value, v.nKills.Value, v.nBlocked.Value, v.nRemovals.Value = n.Enabled, n.Kills, n.BlockedLaunch, n.Removals
+			v.nLowSpace.Value = n.WantsLowSpace()
 			v.tray.Value = a.setup.TrayAtLogon
 			v.restorePoint.Value = cfg.WantsRestorePoint()
 		}
@@ -68,7 +69,9 @@ func (v *settingsView) load() {
 // saveNotify guarda los ajustes de avisos (el agente los relee solo).
 func (v *settingsView) saveNotify() {
 	a := v.a
-	n := config.Notifications{Enabled: v.nEnabled.Value, Kills: v.nKills.Value, BlockedLaunch: v.nBlocked.Value, Removals: v.nRemovals.Value}
+	low := v.nLowSpace.Value
+	n := config.Notifications{Enabled: v.nEnabled.Value, Kills: v.nKills.Value, BlockedLaunch: v.nBlocked.Value, Removals: v.nRemovals.Value,
+		LowSpace: &low}
 	v.saving = true
 	a.async(func() func() {
 		cfg, err := a.b.LoadConfig()
@@ -132,7 +135,7 @@ func (v *settingsView) service(action, done string) {
 func (v *settingsView) handle(gtx C) {
 	a := v.a
 	changed := false
-	for _, b := range []*widget.Bool{&v.nEnabled, &v.nKills, &v.nBlocked, &v.nRemovals} {
+	for _, b := range []*widget.Bool{&v.nEnabled, &v.nKills, &v.nBlocked, &v.nRemovals, &v.nLowSpace} {
 		if b.Update(gtx) {
 			changed = true
 		}
@@ -276,6 +279,7 @@ func (v *settingsView) notifyCard(gtx C) D {
 		sub(&v.nKills, "Al finalizar procesos", "Una app vigilada se ha abierto y se ha cerrado al instante."),
 		sub(&v.nBlocked, "Al impedir que se abra", "Se intentó abrir un ejecutable bloqueado por nombre."),
 		sub(&v.nRemovals, "Al eliminar una reinstalación", "La app volvió a instalarse (o quedaron restos) y se ha eliminado."),
+		sub(&v.nLowSpace, "Poco espacio en disco", "A un disco le queda poco espacio libre (como mucho un aviso al día por disco). Al pulsarlo se abre Liberar espacio."),
 		func(gtx C) D {
 			return a.settingRow(gtx, "Icono en la bandeja al iniciar sesión",
 				"Es quien muestra los avisos en el escritorio. Sin él, solo verás los avisos con esta ventana abierta.",
