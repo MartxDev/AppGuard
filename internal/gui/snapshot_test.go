@@ -17,6 +17,7 @@ import (
 	"gioui.org/unit"
 
 	"appguard/internal/core"
+	"appguard/internal/space"
 )
 
 // fakeSetup simula una instalación ya existente (para el asistente de
@@ -201,6 +202,75 @@ func TestRenderScreens(t *testing.T) {
 	r.shot("08b-catalogo", 600*time.Millisecond)
 	if src.cat.loading || len(src.cat.visible()) == 0 {
 		t.Fatal("el catálogo no se cargó")
+	}
+
+	// Liberar espacio: elegir disco, análisis, resultados, decidir uno a
+	// uno, simular y liberar.
+	r.a.goPage("space")
+	r.shot("08c-espacio", 500*time.Millisecond)
+	sh, ok := r.a.section().top().(*spaceHomeView)
+	if !ok || len(sh.vols) == 0 || sh.sel != `C:\` {
+		t.Fatalf("la pantalla de discos no se cargó bien: %T", r.a.section().top())
+	}
+	sh.mode = space.Full
+	vol, _ := sh.volume()
+	sc := newSpaceScan(r.a, vol, space.Full)
+	r.a.push(sc)
+	r.shot("08d-espacio-analizando", 900*time.Millisecond)
+	r.frame(3 * time.Second)
+	res, ok := r.a.section().top().(*spaceResultsView)
+	if !ok {
+		t.Fatalf("tras analizar debía mostrar los resultados y muestra %T", r.a.section().top())
+	}
+	if len(r.a.section().stack) != 2 {
+		t.Fatalf("el análisis terminado debía sustituirse por los resultados (pila de %d)", len(r.a.section().stack))
+	}
+	est := res.s.rep.Estimate(res.s.sel)
+	if est.Now <= 0 {
+		t.Fatal("la demo debía estimar algo que liberar")
+	}
+	res.expanded[space.CatBrowsers] = true
+	r.shot("08e-espacio-resultados", 300*time.Millisecond)
+	res.tier = 3
+	r.shot("08f-espacio-tu-decides", 300*time.Millisecond)
+	res.tier = 0
+	iv := newSpaceItems(r.a, res.s, space.CatLarge)
+	r.a.push(iv)
+	r.shot("08g-espacio-grandes", 300*time.Millisecond)
+	// Aplicar las sugerencias marca solo lo sugerido (nunca desinstalar).
+	for _, it := range res.s.rep.Category(space.CatLarge).Items {
+		if it.Suggest != "" && it.Suggest != space.ActKeep && it.Suggest != space.ActUninstall {
+			res.s.sel.Items[it.ID] = it.Suggest
+		}
+	}
+	r.a.pop()
+	plan := res.s.rep.BuildPlan(res.s.sel)
+	for _, pi := range plan.Items {
+		if pi.Item.Personal && pi.Action == space.ActDelete && !pi.Recycle && !pi.Item.TooBigForBin {
+			t.Fatalf("con la Papelera elegida, %s no debía borrarse definitivamente", pi.Item.Path)
+		}
+	}
+	dry := newSpaceRun(r.a, res.s, plan, true)
+	r.a.push(dry)
+	r.frame(6 * time.Second)
+	if !dry.done {
+		t.Fatal("la simulación de la demo no terminó")
+	}
+	r.shot("08h-espacio-simulacion", 100*time.Millisecond)
+	r.a.pop()
+	srun := newSpaceRun(r.a, res.s, plan, false)
+	r.a.push(srun)
+	r.frame(6 * time.Second)
+	if !srun.done || srun.res.Freed <= 0 {
+		t.Fatalf("la limpieza de la demo no terminó o no liberó nada (%v, %d)", srun.done, srun.res.Freed)
+	}
+	r.shot("08i-espacio-liberado", 100*time.Millisecond)
+	if r.a.spaceLast[`C:\`] != nil {
+		t.Fatal("tras liberar, el análisis anterior no debe ofrecerse")
+	}
+	r.a.navClick(r.a.sectionIndex("space"))
+	if _, ok := r.a.section().top().(*spaceHomeView); !ok {
+		t.Fatalf("el clic en la sección debía volver a elegir disco y muestra %T", r.a.section().top())
 	}
 
 	r.a.goPage("activity")

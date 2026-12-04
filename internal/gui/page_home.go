@@ -32,12 +32,12 @@ type homeView struct {
 	blocked int
 	now     time.Time
 
-	actBlock, actUninstall, actCatalog widget.Clickable
-	svcInstall, svcStart, seeAll       widget.Clickable
-	rangeBtns                          [2]widget.Clickable
-	days                               int
-	busy                               bool
-	upd                                updBanner
+	actBlock, actUninstall, actCatalog, actSpace widget.Clickable
+	svcInstall, svcStart, seeAll                 widget.Clickable
+	rangeBtns                                    [2]widget.Clickable
+	days                                         int
+	busy                                         bool
+	upd                                          updBanner
 }
 
 func newHome(a *App) *homeView { return &homeView{a: a, days: 30} }
@@ -98,6 +98,9 @@ func (v *homeView) Layout(gtx C) D {
 	}
 	if v.actUninstall.Clicked(gtx) {
 		a.goPage("uninstall")
+	}
+	if v.actSpace.Clicked(gtx) {
+		a.goPage("space")
 	}
 	if v.actCatalog.Clicked(gtx) {
 		a.goRoot("block")
@@ -276,7 +279,7 @@ func (v *homeView) stats(gtx C) D {
 		}
 	}
 	var freed int64
-	uninstalls := 0
+	uninstalls, cleanups := 0, 0
 	freedDays := make([]int, 12)
 	today := startOfDay(v.now)
 	for _, r := range v.reports {
@@ -284,7 +287,11 @@ func (v *homeView) stats(gtx C) D {
 			continue
 		}
 		freed += r.Freed
-		uninstalls++
+		if r.Action == "space" {
+			cleanups++
+		} else {
+			uninstalls++
+		}
 		if d := int(today.Sub(startOfDay(r.Time)).Hours()/24 + 0.5); d >= 0 && d < len(freedDays) {
 			freedDays[len(freedDays)-1-d] += int(r.Freed >> 20)
 		}
@@ -308,7 +315,12 @@ func (v *homeView) stats(gtx C) D {
 		targetsSub = fmt.Sprintf("%d solo finalizar · %d desinstalar", nKill, nRemove)
 	}
 	spaceSub := "sin desinstalaciones todavía"
-	if uninstalls > 0 {
+	switch {
+	case uninstalls > 0 && cleanups > 0:
+		spaceSub = plural(uninstalls, "desinstalación", "desinstalaciones") + " · " + plural(cleanups, "limpieza", "limpiezas")
+	case cleanups > 0:
+		spaceSub = plural(cleanups, "limpieza de disco", "limpiezas de disco")
+	case uninstalls > 0:
 		spaceSub = plural(uninstalls, "desinstalación limpia", "desinstalaciones limpias")
 	}
 	ks := []kpi{
@@ -460,6 +472,11 @@ func (v *homeView) actions(gtx C) D {
 		layout.Rigid(func(gtx C) D {
 			return v.actionCard(gtx, &v.actUninstall, icTrash, colAccent, "Desinstalar sin dejar rastro",
 				"Programa, datos, registro y firewall, sin vigilarlo.")
+		}),
+		layout.Rigid(gap(10)),
+		layout.Rigid(func(gtx C) D {
+			return v.actionCard(gtx, &v.actSpace, icDrive, colSuccess, "Liberar espacio en disco",
+				"Cachés, temporales, Docker y archivos pesados, con estimación.")
 		}),
 		layout.Rigid(gap(10)),
 		layout.Rigid(func(gtx C) D {

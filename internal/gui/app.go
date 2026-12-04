@@ -72,7 +72,7 @@ type Options struct {
 	Backend core.Backend
 	Setup   Setup // nil = sin instalador (se simula en modo demo)
 	Version string
-	Page    string // sección inicial: home, targets, block, uninstall, activity, settings
+	Page    string // sección inicial: home, targets, block, uninstall, space, activity, settings
 	// ConfirmUninstall abre directamente la confirmación para desinstalar
 	// AppGuard (cuando se lanza desde "Aplicaciones instaladas").
 	ConfirmUninstall bool
@@ -153,6 +153,9 @@ type App struct {
 	// footerH: alto de la barra de acciones fija de la vista actual (si la
 	// tiene), para que los avisos flotantes no la tapen.
 	footerH int
+	// spaceLast: el último análisis de cada disco (mientras la ventana siga
+	// abierta), para volver a él sin repetirlo.
+	spaceLast map[string]*spaceSession
 }
 
 // Run abre la ventana. Al cerrarla termina el proceso: app.Main de Gio no
@@ -241,6 +244,7 @@ func (a *App) buildSections() {
 		{id: "targets", title: "Apps vigiladas", icon: icShield, root: func() View { return newTargets(a) }},
 		{id: "block", title: "Bloquear una app", icon: icBan, root: func() View { return newSource(a, modeBlock) }},
 		{id: "uninstall", title: "Desinstalar limpio", icon: icTrash, root: func() View { return newSource(a, modeUninstall) }},
+		{id: "space", title: "Liberar espacio", icon: icDrive, root: func() View { return newSpaceHome(a) }},
 		{id: "activity", title: "Actividad", icon: icActivity, root: func() View { return newActivity(a) }},
 		{id: "settings", title: "Ajustes", icon: icSliders, root: func() View { return newSettings(a) }},
 	}
@@ -555,6 +559,7 @@ func (a *App) handleKeys(gtx C) {
 			key.Filter{Name: "4", Required: key.ModShortcut},
 			key.Filter{Name: "5", Required: key.ModShortcut},
 			key.Filter{Name: "6", Required: key.ModShortcut},
+			key.Filter{Name: "7", Required: key.ModShortcut},
 			key.Filter{Name: ",", Required: key.ModShortcut},
 		)
 		if !ok {
@@ -583,7 +588,7 @@ func (a *App) handleKeys(gtx C) {
 				a.goPage("settings")
 			}
 		default:
-			if !a.installing && len(e.Name) == 1 && e.Name[0] >= '1' && e.Name[0] <= '6' {
+			if !a.installing && len(e.Name) == 1 && e.Name[0] >= '1' && e.Name[0] <= '7' {
 				a.switchTo(int(e.Name[0] - '1'))
 			}
 		}

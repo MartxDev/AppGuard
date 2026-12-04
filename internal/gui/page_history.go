@@ -28,7 +28,14 @@ func reportSummary(r history.Report) string {
 		}
 	}
 	plural(len(r.Killed), "proceso finalizado", "procesos finalizados")
-	plural(len(r.Removed), "elemento borrado", "elementos borrados")
+	if r.Action == "space" {
+		// En «Liberar espacio» se guardan los pasos hechos, no cada archivo.
+		if len(r.Removed) > 0 {
+			parts = append(parts, strings.Join(r.Removed, ", "))
+		}
+	} else {
+		plural(len(r.Removed), "elemento borrado", "elementos borrados")
+	}
 	if r.Freed > 0 {
 		parts = append(parts, inventory.HumanSize(r.Freed)+" liberados")
 	}
@@ -65,6 +72,12 @@ func (v *activityView) reportList(gtx C) D {
 				ic, col = icZap, colWarning
 			}
 			title := r.Name + " — " + config.Action(r.Action).Label()
+			if r.Action == "space" {
+				ic, col, title = icDrive, colSuccess, r.Name
+				if len(r.Errors) > 0 {
+					col = colWarning
+				}
+			}
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 				layout.Rigid(func(gtx C) D { return a.historyRow(gtx, ic, col, title, reportSummary(r), ago(r.Time), nil) }),
 				layout.Rigid(func(gtx C) D { return rowLine(gtx, i, len(rs)) }),

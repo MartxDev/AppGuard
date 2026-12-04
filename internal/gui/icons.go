@@ -75,6 +75,14 @@ const (
 	icShieldBang  iconName = "M12 8 V13 M12 16.4 V16.6"
 	icShieldPause iconName = "M10 9 V15 M14 9 V15"
 	icLogOut      iconName = "M9 21 H5 C4 21 3 20 3 19 V5 C3 4 4 3 5 3 H9 M16 17 L21 12 L16 7 M21 12 H9"
+	icImage       iconName = "M5 3 H19 C20 3 21 4 21 5 V19 C21 20 20 21 19 21 H5 C4 21 3 20 3 19 V5 C3 4 4 3 5 3 Z M21 15 L16 10 L5 21 O 8.5 8.5 1.5"
+	icGlobe       iconName = "O 12 12 10 M2 12 H22 M12 2 C15 5 16 8.5 16 12 C16 15.5 15 19 12 22 C9 19 8 15.5 8 12 C8 8.5 9 5 12 2 Z"
+	icGrid        iconName = "M3 3 H10 V10 H3 Z M14 3 H21 V10 H14 Z M14 14 H21 V21 H14 Z M3 14 H10 V21 H3 Z"
+	icCopy        iconName = "M9 9 H20 V20 H9 Z M5 15 H4 C3.5 15 3 14.5 3 14 V4 C3 3.5 3.5 3 4 3 H14 C14.5 3 15 3.5 15 4 V5"
+	icDocker      iconName = "M2 13 H19.5 C20.7 13 21.8 12.2 22 11 M3 13 C3.3 17 6.5 20 11.5 20 C17.5 20 20.5 16.5 21.5 13 M5 9.5 H8 V13 H5 Z M8 9.5 H11 V13 H8 Z M11 9.5 H14 V13 H11 Z M8 6 H11 V9.5 H8 Z M11 6 H14 V9.5 H11 Z"
+	icMoon        iconName = "M20 14.5 C18.9 18.3 15.4 21 11.3 21 C6.2 21 2 16.8 2 11.7 C2 7.6 4.7 4.1 8.5 3 C7.9 4.2 7.6 5.6 7.6 7 C7.6 12.2 11.8 16.4 17 16.4 C18.1 16.4 19.1 16.2 20 15.9 Z"
+	icArchive     iconName = "M3 3 H21 V8 H3 Z M5 8 V19 C5 20 6 21 7 21 H17 C18 21 19 20 19 19 V8 M10 12 H14"
+	icMove        iconName = "M5 12 H19 M14 7 L19 12 L14 17 M3 5 V19"
 )
 
 type iconCmd struct {

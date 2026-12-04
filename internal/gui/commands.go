@@ -75,7 +75,8 @@ func (a *App) commands() []*command {
 		{title: "Apps vigiladas", hint: "Ctrl+2", icon: icShield, run: nav("targets")},
 		{title: "Bloquear una app", hint: "Ctrl+3", icon: icBan, run: nav("block")},
 		{title: "Desinstalar un programa sin dejar rastro", hint: "Ctrl+4", icon: icTrash, run: nav("uninstall")},
-		{title: "Ver actividad", hint: "Ctrl+5", icon: icActivity, run: nav("activity")},
+		{title: "Liberar espacio en disco", hint: "Ctrl+5", icon: icDrive, run: nav("space")},
+		{title: "Ver actividad", hint: "Ctrl+6", icon: icActivity, run: nav("activity")},
 		{title: "Ajustes", hint: "Ctrl+,", icon: icSliders, run: nav("settings")},
 	}
 	if a.notify.Enabled {
