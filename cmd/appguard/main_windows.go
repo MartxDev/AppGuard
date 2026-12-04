@@ -35,6 +35,8 @@ func needsAdmin(cmd string, args []string) bool {
 		return !hasFlag(args, "--check")
 	case "run":
 		return !service.IsService()
+	case "space":
+		return len(args) > 0 && strings.EqualFold(args[0], "clean") && !hasFlag(args, "--dry-run")
 	}
 	return false
 }
@@ -129,6 +131,8 @@ func dispatch(cmd string, args []string) int {
 		return 0
 	case "list":
 		return list()
+	case "space":
+		return spaceCmd(args)
 	case "apply":
 		return apply(args)
 	case "unblock":

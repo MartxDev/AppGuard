@@ -4,6 +4,7 @@
 package core
 
 import (
+	"context"
 	"fmt"
 	"os"
 
@@ -12,6 +13,7 @@ import (
 	"appguard/internal/history"
 	"appguard/internal/inventory"
 	"appguard/internal/logx"
+	"appguard/internal/space"
 )
 
 // Proposal es un objetivo propuesto con avisos.
@@ -77,6 +79,15 @@ type Backend interface {
 	// devuelve las que no se pudieron importar por no ser seguras.
 	ExportConfig(path string) error
 	ImportConfig(path string) (added, replaced int, skipped []string, err error)
+
+	// Volumes lista los discos con su espacio libre.
+	Volumes() ([]space.Volume, error)
+	// ScanSpace analiza qué se puede liberar en un disco (no borra nada).
+	ScanSpace(ctx context.Context, opts space.ScanOptions, onProgress func(space.Progress)) (*space.Report, error)
+	// CleanSpace ejecuta un plan de limpieza (dry = simular) y guarda un
+	// informe; cada elemento se vuelve a validar antes de tocarlo.
+	// onItem (puede ser nil) recibe el índice del elemento que empieza.
+	CleanSpace(ctx context.Context, plan space.Plan, dry bool, onLine func(logx.Entry), onItem func(int)) space.Result
 }
 
 // BackupNames da el nombre de cada app por su id para las copias del

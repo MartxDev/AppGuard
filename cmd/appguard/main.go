@@ -15,7 +15,7 @@ const usage = `AppGuard %s — vigila, finaliza, desinstala a fondo y bloquea ap
 
 Uso:
   appguard                         Abre la interfaz (pide permisos de administrador).
-  appguard ui [--demo] [--page home|targets|block|uninstall|activity|settings]
+  appguard ui [--demo] [--page home|targets|block|uninstall|space|activity|settings]
                                    Igual; --demo usa datos simulados y no cambia nada.
   appguard setup [--quiet] [--no-desktop] [--no-tray]
                                    Instala AppGuard en Program Files (sin --quiet, con asistente).
@@ -32,6 +32,11 @@ Uso:
   appguard apply [--dry-run] [id|nombre...]
                                    Aplica ahora a todas o a las indicadas (--dry-run simula).
   appguard unblock <id|nombre>     Quita los bloqueos y deja de vigilar esa app.
+  appguard space [volumes]         Lista los discos y su espacio libre.
+  appguard space scan [C:] [--full] [--json]
+                                   Analiza qué se puede liberar (no borra nada).
+  appguard space clean C: --safe [--dry-run]
+                                   Limpia solo lo seguro (cachés, temporales…); --dry-run simula.
   appguard run [--console] [-v]    Ejecuta el vigilante (lo usa el servicio; --console para depurar).
   appguard version                 Muestra la versión.
 `
