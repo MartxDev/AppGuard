@@ -437,7 +437,7 @@ func (v *spaceRunView) buttons(gtx C) D {
 				return a.button(gtx, &v.stop, label, btnOpts{icon: icX, disabled: v.stopped})
 			}),
 			layout.Rigid(spacer(12, 0)),
-			layout.Flexed(1, a.label("Se detiene al terminar el elemento en curso; nada se queda a medias.", sizeSmall, colPlaceholder)),
+			layout.Flexed(1, a.label("Se detiene al terminar el elemento en curso: nada se queda a medio borrar (lo que se esté copiando se descarta).", sizeSmall, colPlaceholder)),
 		)
 	}
 	if v.dry {

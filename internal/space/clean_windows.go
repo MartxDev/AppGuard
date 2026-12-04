@@ -24,7 +24,12 @@ import (
 )
 
 type cleaner struct {
+	// ctx se cancela al pulsar Cancelar: solo se usa en lo que se puede
+	// cortar sin dejar nada a medias (medir antes de tocar, comprobar,
+	// copiar). hold no se cancela nunca: lo que borra o cambia algo
+	// termina el elemento en curso.
 	ctx    context.Context
+	hold   context.Context
 	env    Env
 	vol    Volume
 	dry    bool
@@ -67,7 +72,7 @@ func cleanWith(ctx context.Context, plan Plan, opts CleanOptions, env Env) Resul
 		log(false, res.Errors[0])
 		return res
 	}
-	c := &cleaner{ctx: ctx, env: env, vol: vol, dry: opts.Dry, log: log, binCap: BinCapacity(vol), now: time.Now(), res: &res}
+	c := &cleaner{ctx: ctx, hold: context.WithoutCancel(ctx), env: env, vol: vol, dry: opts.Dry, log: log, binCap: BinCapacity(vol), now: time.Now(), res: &res}
 	before, _ := FreeSpace(vol.Root)
 	steps := map[string]int{}
 	for i, pi := range plan.Items {
@@ -89,7 +94,11 @@ func cleanWith(ctx context.Context, plan Plan, opts CleanOptions, env Env) Resul
 		st := &res.Steps[si]
 		if err != nil {
 			var sk skipErr
-			if errors.As(err, &sk) {
+			if errors.Is(err, context.Canceled) {
+				// Se ha cortado antes de tocar nada (al comprobar o copiar).
+				res.Skipped = append(res.Skipped, label(pi)+": cancelado, no se ha tocado")
+				log(false, "✗ Cancelado: "+label(pi)+" (no se ha tocado)")
+			} else if errors.As(err, &sk) {
 				res.Skipped = append(res.Skipped, label(pi)+": "+sk.Error())
 				log(false, "✗ No se toca "+label(pi)+": "+sk.Error())
 			} else {
@@ -192,6 +201,15 @@ func (c *cleaner) do(pi PlanItem) (outcome, error) {
 
 // ---------------------------------------------------------------------------
 
+// work es el contexto de lo que se hace en un elemento: al simular se puede
+// cortar en cualquier momento; de verdad, se termina el elemento.
+func (c *cleaner) work() context.Context {
+	if c.dry {
+		return c.ctx
+	}
+	return c.hold
+}
+
 func (c *cleaner) act() func(string) error {
 	if c.dry {
 		return nil
@@ -233,7 +251,7 @@ func (c *cleaner) location(op Op) (outcome, error) {
 			}
 		}
 	}
-	sweep(c.ctx, op.Path, rule, c.vol.Cluster, c.now, c.act(), &r)
+	sweep(c.work(), op.Path, rule, c.vol.Cluster, c.now, c.act(), &r)
 	o := outcome{bytes: r.Bytes, files: r.Files, inUse: r.InUse}
 	if len(r.Errs) > 0 && r.Files == 0 {
 		return o, errors.New(r.Errs[0])
@@ -264,7 +282,7 @@ func (c *cleaner) emptyBin() (outcome, error) {
 			p := join(d, e.Name())
 			var r sweepResult
 			if e.IsDir() {
-				r = treeInfo(c.ctx, p, c.vol.Cluster)
+				r = treeInfo(c.work(), p, c.vol.Cluster)
 			} else if fi, err := e.Info(); err == nil {
 				attrs, _, _, _ := attrsOf(fi)
 				r.Bytes, r.Files = allocated(p, fi.Size(), attrs, c.vol.Cluster), 1
@@ -308,7 +326,8 @@ func binUsage(ctx context.Context, root string, cluster int64) int64 {
 func (c *cleaner) reserveBin(n int64) error {
 	if !c.binKnown {
 		c.binKnown = true
-		c.binLeft = c.binCap/10*9 - binUsage(c.ctx, c.vol.Root, c.vol.Cluster)
+		// Sin cortar: una medida a medias dejaría sitio de más.
+		c.binLeft = c.binCap/10*9 - binUsage(c.hold, c.vol.Root, c.vol.Cluster)
 	}
 	if c.binCap <= 0 || n > c.binLeft {
 		return skip("no cabe en la Papelera con lo que ya tiene: vacíala o elige «Definitivo» (no se borra definitivamente sin pedirlo)")
@@ -369,6 +388,9 @@ func (c *cleaner) file(pi PlanItem) (outcome, error) {
 		if !c.dry {
 			for _, p := range []string{op.Keep, op.Path} {
 				h, err := HashFile(c.ctx, p)
+				if err != nil && c.ctx.Err() != nil {
+					return outcome{}, c.ctx.Err()
+				}
 				if err != nil {
 					return outcome{}, skip("no se puede comprobar %s: %v", p, err)
 				}
@@ -460,7 +482,7 @@ func (c *cleaner) dir(pi PlanItem) (outcome, error) {
 			return outcome{bytes: info.Bytes, files: info.Files}, nil
 		}
 		var r sweepResult
-		empty := sweep(c.ctx, op.Path, sweepRule{Recursive: true, RemoveDirs: true, RemoveLinks: true}, c.vol.Cluster, c.now, removeFile, &r)
+		empty := sweep(c.hold, op.Path, sweepRule{Recursive: true, RemoveDirs: true, RemoveLinks: true}, c.vol.Cluster, c.now, removeFile, &r)
 		o := outcome{bytes: r.Bytes, files: r.Files, inUse: r.InUse}
 		if empty {
 			if err := os.Remove(op.Path); err != nil {
@@ -770,17 +792,17 @@ func (c *cleaner) compress(path string, dir bool, before int64) (int64, error) {
 	exe := winutil.System32("compact.exe")
 	var cmd *exec.Cmd
 	if dir {
-		cmd = exec.CommandContext(c.ctx, exe, "/c", "/s", "/a", "/i", "/q")
+		cmd = exec.CommandContext(c.hold, exe, "/c", "/s", "/a", "/i", "/q")
 		cmd.Dir = path
 	} else {
-		cmd = exec.CommandContext(c.ctx, exe, "/c", "/a", "/i", "/q", wpath.Base(path))
+		cmd = exec.CommandContext(c.hold, exe, "/c", "/a", "/i", "/q", wpath.Base(path))
 		cmd.Dir = wpath.Dir(path)
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
 	_ = cmd.Run() // compact devuelve error si algún archivo estaba en uso; se mide el resultado
 	var after int64
 	if dir {
-		after = treeInfo(c.ctx, path, c.vol.Cluster).Bytes
+		after = treeInfo(c.hold, path, c.vol.Cluster).Bytes
 	} else if n, err := compressedSize(path); err == nil {
 		after = roundCluster(n, c.vol.Cluster)
 	} else {
@@ -804,7 +826,7 @@ func (c *cleaner) command(op Op) (outcome, error) {
 		if c.dry {
 			return outcome{}, nil
 		}
-		out, err := runDockerCommand(c.ctx, op)
+		out, err := runDockerCommand(c.hold, op)
 		if err != nil {
 			return outcome{}, err
 		}
@@ -814,18 +836,18 @@ func (c *cleaner) command(op Op) (outcome, error) {
 		}
 		return outcome{bytes: n}, nil
 	case CmdDockerCompact:
-		n, err := compactDockerDisk(c.ctx, op.Arg, c.dry, logf)
+		n, err := compactDockerDisk(c.work(), op.Arg, c.dry, logf)
 		return outcome{bytes: n}, err
 	case CmdDeliveryOpt:
 		dir := wpath.Join(c.env.Roots.SystemRoot, `ServiceProfiles\NetworkService\AppData\Local\Microsoft\Windows\DeliveryOptimization\Cache`)
-		b := treeInfo(c.ctx, dir, c.vol.Cluster).Bytes
+		b := treeInfo(c.hold, dir, c.vol.Cluster).Bytes
 		if c.dry {
 			return outcome{bytes: b}, nil
 		}
 		if _, err := winutil.PowerShell(5*time.Minute, "Delete-DeliveryOptimizationCache -Force"); err != nil {
 			return outcome{}, err
 		}
-		a := treeInfo(c.ctx, dir, c.vol.Cluster).Bytes
+		a := treeInfo(c.hold, dir, c.vol.Cluster).Bytes
 		return outcome{bytes: max(0, b-a)}, nil
 	case CmdComponentCleanup:
 		if c.dry {

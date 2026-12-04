@@ -325,3 +325,21 @@ func TestEmptyBinReportsFailures(t *testing.T) {
 		t.Error("debería avisar de que no se ha podido vaciar")
 	}
 }
+
+// Al cancelar, lo que ya se está borrando termina (no se queda a medias).
+func TestCancelDoesNotCutDeletion(t *testing.T) {
+	tmp := t.TempDir()
+	dir := filepath.Join(tmp, "cache")
+	for i := 0; i < 50; i++ {
+		write(t, filepath.Join(dir, "sub", strings.Repeat("x", i%7+1)+string(rune('a'+i%26))+".bin"), "datos", 0)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	c := &cleaner{ctx: ctx, hold: context.WithoutCancel(ctx), vol: Volume{Cluster: 4096}, now: time.Now()}
+	if _, err := c.location(Op{Kind: OpContents, Path: dir}); err != nil {
+		t.Fatal(err)
+	}
+	if ents, _ := os.ReadDir(dir); len(ents) != 0 {
+		t.Errorf("el borrado se ha quedado a medias: quedan %d", len(ents))
+	}
+}
