@@ -12,6 +12,8 @@ Sirve también cuando la app **ya no aparece en "Programas instalados"** pero si
 
 Además, puede **desinstalar limpio** cualquier programa, sin dejar rastro y **sin dejarlo vigilado** después: ejecuta su desinstalador y borra todo lo que quede (carpetas, datos de cada usuario, registro, servicios, tareas, accesos directos y reglas del firewall).
 
+Y te ayuda a **liberar espacio en disco** de forma segura: analiza un disco, estima cuánto puedes recuperar y lo separa entre lo que se borra sin riesgo, lo que conviene revisar y lo que solo decides tú.
+
 Tiene una **interfaz gráfica nativa** renderizada por GPU (Gio, Direct3D 11, estilo Zed), un **instalador**, **avisos de escritorio** configurables y funciona como **servicio de Windows**.
 
 ---
@@ -104,9 +106,35 @@ AppGuard:
 
 No queda en la lista de apps vigiladas, ni bloqueada por IFEO, ni con la carpeta bloqueada: se podrá volver a instalar con normalidad si algún día quieres.
 
+### Liberar espacio
+
+**Liberar espacio** → elige un disco → *Rápido* o *Completo* → **Analizar**. Analizar no cambia nada.
+
+- **Rápido** (normalmente un par de minutos): Papelera, temporales, miniaturas, informes de errores y volcados, descargas de Windows Update y de Optimización de distribución, componentes de Windows (DISM), cachés de navegadores (Chrome, Edge, Brave, Vivaldi, Opera, Firefox) y de apps (Spotify, Discord, Slack, Teams, VS Code, Steam, sombreadores de la GPU), cachés de desarrollo (npm, Yarn, pip, Go, NuGet), paquetes descargados (`.gradle`, `.m2`, `.nuget`, `go\pkg\mod`, Cargo), Docker (caché de compilación, imágenes, contenedores, volúmenes y compactar su disco virtual), instaladores viejos en Descargas, `Windows.old`, puntos de restauración e hibernación.
+- **Completo** (varios minutos): además recorre todo el disco y encuentra **archivos grandes**, **carpetas pesadas sin uso** (con su actividad de los últimos 12 meses), **archivos duplicados** (comprobados byte a byte con SHA-256) y **dependencias de proyectos parados** (`node_modules`, `target`, `obj`, `.venv`… de proyectos sin cambios en 3 meses).
+
+Lo encontrado se agrupa en tres niveles:
+
+| Nivel | Qué es | Marcado |
+|---|---|---|
+| **Seguro** | Se regenera solo o ya no sirve. | Sí |
+| **Revisar** | Se recupera, pero cuesta una descarga o reinstalar (paquetes, imágenes de Docker, `Windows.old`…). | No |
+| **Tú decides** | Tus datos: archivos grandes, carpetas sin uso, duplicados, volúmenes de Docker, hibernación. Para cada uno: mantener, borrar, mover a otro disco o comprimir, con una sugerencia. | No |
+
+Arriba se ve la **estimación** con lo marcado: cuánto bajará el disco ahora, cuánto irá a la Papelera y cuánto se borra dentro de Docker (que no se nota hasta compactar su disco). **Simular** hace todo el recorrido sin cambiar nada. Al terminar se enseña lo liberado **de verdad**, medido con el espacio libre antes y después.
+
+Salvaguardas:
+
+- Solo se limpian **ubicaciones conocidas** de una lista cerrada; cada elemento se vuelve a validar contra esas reglas justo antes de tocarlo, y se salta si ha cambiado desde el análisis.
+- Tus archivos van a la **Papelera** por defecto. Lo que no cabe en ella no se borra (salvo que elijas *Definitivo*).
+- Nunca se siguen enlaces ni uniones de carpetas; los duplicados se vuelven a comparar enteros antes de borrar la copia, y la que se conserva tiene que seguir en su sitio.
+- Mover = copiar, comprobar la copia con SHA-256 y solo entonces borrar el original (a `Movido desde C` en el disco destino).
+- No se proponen carpetas de programas ni de herramientas (`.vscode`, `.gradle`, `.android`…), ni archivos de proyectos de código como duplicados; las cachés de apps abiertas se excluyen.
+- Si a un disco le queda **poco espacio** (menos de 5 GB, o menos del 10 % y de 25 GB), la bandeja avisa como mucho una vez al día por disco; el aviso abre esta sección.
+
 ### Avisos
 
-Cuando el servicio actúa, el **icono de la bandeja** muestra una notificación de Windows. Lo hace al finalizar procesos de una app, al impedir que se abra un ejecutable bloqueado y al eliminar una reinstalación. Si se acumulan varios avisos seguidos, se agrupan en uno.
+Cuando el servicio actúa, el **icono de la bandeja** muestra una notificación de Windows. Lo hace al finalizar procesos de una app, al impedir que se abra un ejecutable bloqueado, al eliminar una reinstalación y cuando a un disco le queda poco espacio. Si se acumulan varios avisos seguidos, se agrupan en uno.
 
 En **Ajustes → Avisos** hay un interruptor general y uno para cada tipo de aviso. El menú de la bandeja permite **silenciar 1 hora**. Con la ventana abierta, los avisos también aparecen dentro de ella. Desactivar los avisos no desactiva la protección.
 
@@ -156,7 +184,7 @@ Para publicar en otro repositorio (por ejemplo, uno público solo con versiones)
 
 ```
 appguard                         Abre la interfaz (pide permisos de administrador).
-appguard ui [--demo] [--page home|targets|block|uninstall|activity|settings]
+appguard ui [--demo] [--page home|targets|block|uninstall|space|activity|settings]
                                  Igual; --demo usa datos simulados y no cambia nada.
 appguard setup [--quiet] [--no-desktop] [--no-tray] [--update]
                                  Instala o actualiza AppGuard (sin --quiet, con asistente;
@@ -175,6 +203,11 @@ appguard apply [--dry-run] [id|nombre...]
                                  Aplica ahora a todas o a las indicadas (--dry-run simula).
 appguard unblock <id|nombre>     Quita los bloqueos y deja de vigilar esa app.
 appguard notify-test             Envía un aviso de prueba y dice si Windows lo ha mostrado.
+appguard space volumes           Lista los discos y su espacio libre.
+appguard space scan [C:] [--full] [--json]
+                                 Analiza un disco (no cambia nada).
+appguard space clean C: --safe [--dry-run]
+                                 Limpia solo lo del nivel Seguro (--dry-run simula).
 appguard run --console [-v]      Ejecuta el vigilante en primer plano (depuración).
 ```
 
@@ -227,6 +260,7 @@ Los cambios del registro se agrupan (un instalador toca muchas claves a la vez) 
 | `C:\ProgramData\AppGuard\logs\blocked.log` | Ejecuciones bloqueadas por IFEO. |
 | `C:\ProgramData\AppGuard\logs\events.jsonl` | Eventos del servicio para los avisos y la pantalla de Actividad. |
 | `%LOCALAPPDATA%\AppGuard\tray.log` | Registro del icono de la bandeja (avisos mostrados). |
+| `%LOCALAPPDATA%\AppGuard\lowspace.json` | Último aviso de poco espacio de cada disco. |
 | `C:\ProgramData\AppGuard\update.json` | Estado de las actualizaciones (última comprobación, versión disponible, instalación en curso). |
 | `C:\ProgramData\AppGuard\updates\` | Descarga verificada de la última versión y `install.log` de la última actualización automática. |
 | `C:\ProgramData\AppGuard\backups\` | Copias `.reg` de las claves borradas. Se restauran desde *Actividad → Copias del registro* (o con doble clic / `reg import archivo.reg`). |
@@ -302,6 +336,7 @@ internal/engine      vigilante en segundo plano (eventos + escaneo)
 internal/etw         avisos de procesos nuevos del kernel (ETW), sin CGO      [con tests]
 internal/catalog     catálogo de apps intrusivas conocidas                  [con tests]
 internal/history     informes de lo aplicado y copias .reg                  [con tests]
+internal/space       liberar espacio: reglas, análisis, estimación y limpieza [con tests]
 internal/service     servicio de Windows
 internal/core        lo que necesitan las interfaces + backend de demostración
 internal/gui         interfaz gráfica Gio estilo Zed                        [con tests]
