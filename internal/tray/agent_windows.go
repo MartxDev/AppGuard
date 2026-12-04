@@ -460,16 +460,29 @@ func (a *agent) checkLowSpace(now time.Time) {
 	}
 	for _, v := range due {
 		a.log.Infof("poco espacio en %s: %s libres de %s", v.Letter(), space.FormatBytes(v.Free), space.FormatBytes(v.Total))
-		a.post(lowSpaceNote(v))
 	}
+	// Un solo aviso con todos los discos: la bandeja solo enseña el último
+	// de los que llegan a la vez, y cada disco ya queda avisado por hoy.
+	a.post(lowSpaceNote(due))
 }
 
-func lowSpaceNote(v space.Volume) note {
-	return note{
-		title: "Queda poco espacio en " + v.Letter(),
-		body:  fmt.Sprintf("Solo %s libres de %s. Pulsa para ver qué se puede liberar sin riesgo.", space.FormatBytes(v.Free), space.FormatBytes(v.Total)),
-		page:  "space",
+// lowSpaceNote es el aviso de poco espacio de uno o varios discos.
+func lowSpaceNote(due []space.Volume) note {
+	n := note{page: "space"}
+	if len(due) == 1 {
+		v := due[0]
+		n.title = "Queda poco espacio en " + v.Letter()
+		n.body = fmt.Sprintf("Solo %s libres de %s. Pulsa para ver qué se puede liberar sin riesgo.", space.FormatBytes(v.Free), space.FormatBytes(v.Total))
+		return n
 	}
+	var names, free []string
+	for _, v := range due {
+		names = append(names, v.Letter())
+		free = append(free, fmt.Sprintf("%s %s libres", v.Letter(), space.FormatBytes(v.Free)))
+	}
+	n.title = "Queda poco espacio en " + strings.Join(names[:len(names)-1], ", ") + " y " + names[len(names)-1]
+	n.body = strings.Join(free, " · ") + ". Pulsa para ver qué se puede liberar sin riesgo."
+	return n
 }
 
 // compose resume uno o varios eventos en un aviso.
