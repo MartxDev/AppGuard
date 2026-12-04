@@ -243,9 +243,18 @@ func (c *cleaner) location(op Op) (outcome, error) {
 
 func (c *cleaner) emptyBin() (outcome, error) {
 	var o outcome
+	failed := 0
+	var firstErr error
+	fails := func(err error) {
+		failed++
+		if firstErr == nil {
+			firstErr = err
+		}
+	}
 	for _, d := range binDirs(c.vol.Root) {
 		ents, err := os.ReadDir(d)
 		if err != nil {
+			fails(err)
 			continue
 		}
 		for _, e := range ents {
@@ -263,6 +272,7 @@ func (c *cleaner) emptyBin() (outcome, error) {
 			if !c.dry {
 				pend, err := winutil.ForceRemoveAll(p)
 				if err != nil {
+					fails(err)
 					continue
 				}
 				o.pending = append(o.pending, pend...)
@@ -273,6 +283,9 @@ func (c *cleaner) emptyBin() (outcome, error) {
 				o.files += max(1, r.Files)
 			}
 		}
+	}
+	if failed > 0 {
+		return o, fmt.Errorf("no se ha vaciado del todo: %d elementos no se pudieron borrar (%v)", failed, firstErr)
 	}
 	return o, nil
 }

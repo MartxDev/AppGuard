@@ -303,3 +303,25 @@ func TestCompressRefusesLinks(t *testing.T) {
 		t.Fatalf("con una unión dentro debería saltarse: %v", err)
 	}
 }
+
+// Si una parte de la Papelera no se puede vaciar, se informa (antes se
+// daba por hecha). En simulación: no se borra nada.
+func TestEmptyBinReportsFailures(t *testing.T) {
+	tmp := t.TempDir()
+	sid := filepath.Join(tmp, "$Recycle.Bin", "S-1-5-21-1-2-3-1001")
+	write(t, filepath.Join(sid, "$Rabc.txt"), "x", 0)
+	c := &cleaner{ctx: context.Background(), dry: true, vol: Volume{Root: tmp + `\`, Cluster: 4096}}
+	if _, err := c.emptyBin(); err != nil {
+		t.Fatalf("legible: %v", err)
+	}
+	if out, err := exec.Command("icacls", sid, "/deny", "*S-1-1-0:(RD)").CombinedOutput(); err != nil {
+		t.Skipf("icacls: %v %s", err, out)
+	}
+	t.Cleanup(func() { exec.Command("icacls", sid, "/remove:d", "*S-1-1-0").Run() })
+	if _, err := os.ReadDir(sid); err == nil {
+		t.Skip("se sigue pudiendo leer (¿privilegio de copia de seguridad?)")
+	}
+	if _, err := c.emptyBin(); err == nil {
+		t.Error("debería avisar de que no se ha podido vaciar")
+	}
+}
