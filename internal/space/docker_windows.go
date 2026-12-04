@@ -146,6 +146,31 @@ func probeDocker(ctx context.Context, env Env, vol Volume) *dockerState {
 	return st
 }
 
+// removeDockerImage borra una imagen sin usar por sus etiquetas, solo las
+// que siguen apuntando a la misma imagen que en el análisis (si se ha vuelto
+// a compilar con esa etiqueta, la nueva no se toca). Sin --force: Docker se
+// niega si algún contenedor, aunque esté parado, la usa.
+func removeDockerImage(ctx context.Context, arg string) (string, error) {
+	id, refs, err := DockerImageArg(arg)
+	if err != nil {
+		return "", err
+	}
+	var rm []string
+	for _, r := range refs {
+		out, err := docker(ctx, time.Minute, "image", "inspect", "--format", "{{.Id}}", "--", r)
+		if err == nil && strings.TrimSpace(out) == id {
+			rm = append(rm, r)
+		}
+	}
+	if len(refs) == 0 {
+		rm = []string{id}
+	}
+	if len(rm) == 0 {
+		return "", skip("la imagen ha cambiado desde el análisis")
+	}
+	return docker(ctx, 10*time.Minute, append([]string{"image", "rm", "--"}, rm...)...)
+}
+
 // dockerSlack es lo que ocupa el sistema de Docker dentro de su disco
 // además de imágenes, contenedores, volúmenes y caché (se deja de margen al
 // estimar lo que recupera la compactación).
@@ -155,12 +180,12 @@ const dockerSlack = 3 << 30
 func runDockerCommand(ctx context.Context, op Op) (string, error) {
 	var args []string
 	switch op.Command {
+	case CmdDockerImage:
+		return removeDockerImage(ctx, op.Arg)
 	case CmdDockerBuildCache:
 		args = []string{"builder", "prune", "--all", "--force"}
 	case CmdDockerDangling:
 		args = []string{"image", "prune", "--force"}
-	case CmdDockerUnusedImages:
-		args = []string{"image", "prune", "--all", "--force"}
 	case CmdDockerContainers:
 		args = []string{"container", "prune", "--force"}
 	case CmdDockerVolume:

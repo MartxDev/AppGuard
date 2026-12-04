@@ -239,9 +239,12 @@ func stepOrder(p PlanItem) int {
 		return 2
 	case op.Kind == OpCommand && isDockerCommand(op.Command) && op.Command != CmdDockerCompact:
 		if op.Command == CmdDockerContainers {
-			return 3 // primero los contenedores: liberan sus imágenes
+			// Los contenedores, después de las imágenes: así las imágenes
+			// que usaban no quedan libres y no se borran sin estar en la
+			// lista.
+			return 4
 		}
-		return 4
+		return 3
 	case op.Kind == OpCommand && op.Command == CmdDockerCompact:
 		return 5
 	case op.Kind == OpDir && op.Regen:

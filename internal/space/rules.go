@@ -365,6 +365,10 @@ func CheckOp(op Op, env Env, vol Volume) error {
 			if !dockerVolumeRe.MatchString(op.Arg) {
 				return fmt.Errorf("nombre de volumen de Docker no válido: %q", op.Arg)
 			}
+		case CmdDockerImage:
+			if _, _, err := DockerImageArg(op.Arg); err != nil {
+				return err
+			}
 		case CmdDockerCompact:
 			if err := CheckDockerDisk(op.Arg, env); err != nil {
 				return err

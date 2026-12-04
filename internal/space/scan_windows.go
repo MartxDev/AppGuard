@@ -530,32 +530,26 @@ func (s *scanner) scanDocker() (sparse bool) {
 			s.add(CatDockerBuild, Item{ID: CatDockerBuild, Label: "Caché de docker build", Detail: fmt.Sprintf("%d entradas", st.DF.BuildCache.Total),
 				Bytes: b, Op: Op{Kind: OpCommand, Command: CmdDockerBuildCache}})
 		}
-		var dang, unused int64
+		var dang int64
 		var nd int
-		var names []string
 		for _, im := range st.Detail.Images {
-			if im.Containers > 0 {
-				continue
-			}
-			if im.Dangling() {
+			if im.Containers == 0 && im.Dangling() {
 				dang += im.Unique
 				nd++
-			} else {
-				unused += im.Unique
-				names = append(names, im.Repository+":"+im.Tag)
 			}
 		}
 		if dang > 0 {
 			s.add(CatDockerDang, Item{ID: CatDockerDang, Label: fmt.Sprintf("%d imágenes <none>", nd), Bytes: dang,
 				Op: Op{Kind: OpCommand, Command: CmdDockerDangling}})
 		}
-		if unused > 0 {
-			det := strings.Join(names, ", ")
-			if len(names) > 5 {
-				det = strings.Join(names[:5], ", ") + fmt.Sprintf(" y %d más", len(names)-5)
+		// Cada imagen sin usar, por separado: se borra exactamente lo que se
+		// ve en la lista (no «docker image prune --all»).
+		for _, u := range UnusedImages(st.Detail.Images) {
+			if u.Bytes <= 0 {
+				continue
 			}
-			s.add(CatDockerImages, Item{ID: CatDockerImages, Label: fmt.Sprintf("%d imágenes sin usar", len(names)), Detail: det,
-				Bytes: unused, Op: Op{Kind: OpCommand, Command: CmdDockerUnusedImages}})
+			s.add(CatDockerImages, Item{ID: CatDockerImages + ":" + u.ID, Label: u.Name(), Bytes: u.Bytes,
+				Op: Op{Kind: OpCommand, Command: CmdDockerImage, Arg: u.Arg()}})
 		}
 		if c := st.DF.Containers; c.Reclaimable > 0 {
 			s.add(CatDockerCont, Item{ID: CatDockerCont, Label: fmt.Sprintf("%d contenedores parados", c.Total-c.Active), Bytes: c.Reclaimable,

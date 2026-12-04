@@ -472,3 +472,39 @@ func TestEstimateBinFills(t *testing.T) {
 		t.Errorf("vaciándola antes: %+v", e)
 	}
 }
+
+func TestDockerImages(t *testing.T) {
+	id := func(c string) string { return "sha256:" + strings.Repeat(c, 64) }
+	imgs := []DockerImage{
+		{ID: id("a"), Repository: "node", Tag: "18", Unique: 100},
+		{ID: id("a"), Repository: "node", Tag: "lts", Unique: 100}, // misma imagen, otra etiqueta
+		{ID: id("b"), Repository: "myapp", Tag: "dev", Containers: 1, Unique: 50},
+		{ID: id("c"), Repository: "<none>", Tag: "<none>", Unique: 10}, // sin etiqueta: es de «sin etiqueta»
+		{ID: id("d"), Repository: "repo", Tag: "<none>", Unique: 7},
+	}
+	got := UnusedImages(imgs)
+	if len(got) != 2 || got[0].Bytes != 100 || strings.Join(got[0].Refs, ",") != "node:18,node:lts" || len(got[1].Refs) != 0 {
+		t.Fatalf("imágenes sin usar: %+v", got)
+	}
+	for _, u := range got {
+		gid, refs, err := DockerImageArg(u.Arg())
+		if err != nil || gid != u.ID || len(refs) != len(u.Refs) {
+			t.Errorf("%q: %v %v %v", u.Arg(), gid, refs, err)
+		}
+		if err := CheckOp(Op{Kind: OpCommand, Command: CmdDockerImage, Arg: u.Arg()}, Env{}, Volume{}); err != nil {
+			t.Errorf("CheckOp: %v", err)
+		}
+	}
+	for _, bad := range []string{"", "node:18", id("a") + " --force", id("a") + " -f", id("a") + " a;b", "sha256:abc", id("a") + " " + id("b")} {
+		if _, _, err := DockerImageArg(bad); err == nil {
+			t.Errorf("debería rechazar %q", bad)
+		}
+	}
+	// Las imágenes se borran antes que los contenedores parados: así las
+	// que estos usaban no quedan libres y no se borran sin estar en la lista.
+	img := PlanItem{Item: Item{Op: Op{Kind: OpCommand, Command: CmdDockerImage}}}
+	cont := PlanItem{Item: Item{Op: Op{Kind: OpCommand, Command: CmdDockerContainers}}}
+	if stepOrder(img) >= stepOrder(cont) {
+		t.Error("los contenedores deben ir después de las imágenes")
+	}
+}

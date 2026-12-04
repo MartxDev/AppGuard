@@ -107,20 +107,20 @@ const (
 
 // Órdenes fijas que puede ejecutar OpCommand.
 const (
-	CmdDockerBuildCache   = "docker-build-cache"
-	CmdDockerDangling     = "docker-dangling"
-	CmdDockerUnusedImages = "docker-unused-images"
-	CmdDockerContainers   = "docker-containers"
-	CmdDockerVolume       = "docker-volume" // Arg: nombre del volumen
-	CmdDockerCompact      = "docker-compact"
-	CmdComponentCleanup   = "dism-component-cleanup"
-	CmdDeliveryOpt        = "delivery-optimization"
-	CmdHibernateOff       = "hibernate-off"
-	CmdRestorePoints      = "restore-points" // borra todos menos el más reciente
+	CmdDockerBuildCache = "docker-build-cache"
+	CmdDockerDangling   = "docker-dangling"
+	CmdDockerImage      = "docker-image" // Arg: «ID etiqueta…» de una imagen sin usar (ver DockerImageArg)
+	CmdDockerContainers = "docker-containers"
+	CmdDockerVolume     = "docker-volume" // Arg: nombre del volumen
+	CmdDockerCompact    = "docker-compact"
+	CmdComponentCleanup = "dism-component-cleanup"
+	CmdDeliveryOpt      = "delivery-optimization"
+	CmdHibernateOff     = "hibernate-off"
+	CmdRestorePoints    = "restore-points" // borra todos menos el más reciente
 )
 
 var knownCommands = map[string]bool{
-	CmdDockerBuildCache: true, CmdDockerDangling: true, CmdDockerUnusedImages: true,
+	CmdDockerBuildCache: true, CmdDockerDangling: true, CmdDockerImage: true,
 	CmdDockerContainers: true, CmdDockerVolume: true, CmdDockerCompact: true,
 	CmdComponentCleanup: true, CmdDeliveryOpt: true, CmdHibernateOff: true, CmdRestorePoints: true,
 }
@@ -371,7 +371,7 @@ func label(pi PlanItem) string {
 
 func isDockerCommand(c string) bool {
 	switch c {
-	case CmdDockerBuildCache, CmdDockerDangling, CmdDockerUnusedImages, CmdDockerContainers, CmdDockerVolume, CmdDockerCompact:
+	case CmdDockerBuildCache, CmdDockerDangling, CmdDockerImage, CmdDockerContainers, CmdDockerVolume, CmdDockerCompact:
 		return true
 	}
 	return false

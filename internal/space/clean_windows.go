@@ -180,7 +180,12 @@ func (c *cleaner) do(pi PlanItem) (outcome, error) {
 			// estimado en el análisis.
 			return outcome{bytes: pi.Item.Bytes}, nil
 		}
-		return c.command(op)
+		out, err := c.command(op)
+		if err == nil && op.Command == CmdDockerImage {
+			// «docker image rm» no dice cuánto libera: lo del análisis.
+			out.bytes = pi.Item.Bytes
+		}
+		return out, err
 	}
 	return outcome{}, skip("limpieza desconocida")
 }
@@ -782,7 +787,7 @@ var reclaimedRe = regexp.MustCompile(`(?i)Total reclaimed space:\s*([0-9.]+\s*[k
 func (c *cleaner) command(op Op) (outcome, error) {
 	logf := func(s string) { c.log(true, s) }
 	switch op.Command {
-	case CmdDockerBuildCache, CmdDockerDangling, CmdDockerUnusedImages, CmdDockerContainers, CmdDockerVolume:
+	case CmdDockerBuildCache, CmdDockerDangling, CmdDockerImage, CmdDockerContainers, CmdDockerVolume:
 		if c.dry {
 			return outcome{}, nil
 		}

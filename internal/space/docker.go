@@ -4,9 +4,79 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 )
+
+var (
+	dockerIDRe  = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+	dockerRefRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,511}$`)
+)
+
+// DockerImageArg separa el argumento de CmdDockerImage: el ID completo de
+// la imagen y sus etiquetas (repo:tag), si tiene. Se borra por etiqueta y
+// solo si cada etiqueta sigue apuntando a ese ID.
+func DockerImageArg(arg string) (id string, refs []string, err error) {
+	f := strings.Fields(arg)
+	if len(f) == 0 || len(f) > 33 || !dockerIDRe.MatchString(f[0]) {
+		return "", nil, fmt.Errorf("imagen de Docker no válida: %q", arg)
+	}
+	for _, r := range f[1:] {
+		if !dockerRefRe.MatchString(r) || dockerIDRe.MatchString(r) {
+			return "", nil, fmt.Errorf("etiqueta de Docker no válida: %q", r)
+		}
+	}
+	return f[0], f[1:], nil
+}
+
+// UnusedImage es una imagen sin contenedores (ni siquiera parados) y con
+// etiqueta: se puede borrar ella sola.
+type UnusedImage struct {
+	ID    string
+	Refs  []string
+	Bytes int64
+}
+
+// UnusedImages agrupa por ID las imágenes con etiqueta que no usa ningún
+// contenedor (una imagen con varias etiquetas sale una vez).
+func UnusedImages(imgs []DockerImage) []UnusedImage {
+	var out []UnusedImage
+	at := map[string]int{}
+	for _, im := range imgs {
+		if im.Containers > 0 || im.Dangling() || !dockerIDRe.MatchString(im.ID) {
+			continue
+		}
+		i, ok := at[im.ID]
+		if !ok {
+			i = len(out)
+			at[im.ID] = i
+			out = append(out, UnusedImage{ID: im.ID})
+		}
+		u := &out[i]
+		if im.Repository != "<none>" && im.Tag != "<none>" {
+			if ref := im.Repository + ":" + im.Tag; dockerRefRe.MatchString(ref) {
+				u.Refs = append(u.Refs, ref)
+			}
+		}
+		u.Bytes = max(u.Bytes, im.Unique)
+	}
+	return out
+}
+
+// Arg es el argumento de CmdDockerImage para esta imagen.
+func (u UnusedImage) Arg() string { return strings.Join(append([]string{u.ID}, u.Refs...), " ") }
+
+// Name es cómo se enseña.
+func (u UnusedImage) Name() string {
+	if len(u.Refs) == 0 {
+		return "Imagen " + strings.TrimPrefix(u.ID, "sha256:")[:12]
+	}
+	if len(u.Refs) > 1 {
+		return fmt.Sprintf("%s (y %d etiquetas más)", u.Refs[0], len(u.Refs)-1)
+	}
+	return u.Refs[0]
+}
 
 // ParseDockerSize convierte un tamaño de Docker («8.087GB», «498.7MB
 // (99%)», «0B») en bytes. Docker usa unidades del SI (1 kB = 1000 B).

@@ -95,7 +95,15 @@ func DemoReport(root string, mode Mode, now time.Time) *Report {
 	add(NewCategory(CatComponents, []Item{cmd(CatComponents, "Almacén de componentes (WinSxS)", "DISM /StartComponentCleanup", 0, CmdComponentCleanup, "")}))
 	add(NewCategory(CatDockerBuild, []Item{cmd(CatDockerBuild, "Caché de docker build", "104 entradas", 7.8, CmdDockerBuildCache, "")}))
 	add(NewCategory(CatDockerDang, []Item{cmd(CatDockerDang, "16 imágenes <none>", "", 4.1, CmdDockerDangling, "")}))
-	add(NewCategory(CatDockerImages, []Item{cmd(CatDockerImages, "9 imágenes sin usar", "tensorflow/tensorflow:2.12.0-gpu, node:18-bullseye, mcr.microsoft.com/dotnet/sdk:6.0, postgres:14 y 5 más", 10.1, CmdDockerUnusedImages, "")}))
+	var imgs []Item
+	for i, im := range []struct {
+		ref  string
+		size float64
+	}{{"tensorflow/tensorflow:2.12.0-gpu", 5.8}, {"mcr.microsoft.com/dotnet/sdk:6.0", 1.6}, {"node:18-bullseye", 1.1}, {"postgres:14", 0.4}, {"redis:7", 0.1}} {
+		id := fmt.Sprintf("sha256:%064x", i+1)
+		imgs = append(imgs, cmd(CatDockerImages, im.ref, "", im.size, CmdDockerImage, id+" "+im.ref))
+	}
+	add(NewCategory(CatDockerImages, imgs))
 	add(NewCategory(CatDockerCont, []Item{cmd(CatDockerCont, "6 contenedores parados", "", 1.1, CmdDockerContainers, "")}))
 	disk := `C:\Users\ana\AppData\Local\Docker\wsl\disk\docker_data.vhdx`
 	add(NewCategory(CatDockerCmp, []Item{{ID: CatDockerCmp, Label: "Disco virtual de Docker", Path: disk, Detail: "Ocupa 62 GB en Windows", Bytes: gb(6.2),
