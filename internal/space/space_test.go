@@ -279,7 +279,8 @@ func sampleReport() *Report {
 			}},
 			{ID: CatComponents, Tier: TierSafe, Precision: Unknown, Items: []Item{{ID: "w1"}}},
 		},
-		Targets: []Volume{{Root: `D:\`}},
+		Targets:     []Volume{{Root: `D:\`}},
+		BinCapacity: 1000,
 	}
 }
 
@@ -303,22 +304,23 @@ func TestEstimate(t *testing.T) {
 	}
 	s.Cats[CatInstallers] = true
 	e = r.Estimate(s)
-	if e.Bin != 4 || e.Now != 65+6 {
+	// i2 no cabe en la Papelera: se salta, no se borra definitivamente.
+	if e.Bin != 4 || e.Now != 65 || e.NoRoom != 1 || e.NoRoomBytes != 6 {
 		t.Errorf("Papelera: %+v", e)
 	}
 	s.Recycle = false
-	if e = r.Estimate(s); e.Bin != 0 || e.Now != 75 {
+	if e = r.Estimate(s); e.Bin != 0 || e.Now != 75 || e.NoRoom != 0 {
 		t.Errorf("definitivo: %+v", e)
 	}
 	s.Recycle = true
 	s.Items["l1"] = ActCompress
 	s.Items["l2"] = ActDelete
 	e = r.Estimate(s)
-	if e.Now != 71+50 || e.Bin != 4+50 {
+	if e.Now != 65+50 || e.Bin != 4+50 {
 		t.Errorf("elementos: %+v", e)
 	}
 	s.Items["l1"] = ActMove
-	if e = r.Estimate(s); e.Moved != 100 || e.Now != 171 {
+	if e = r.Estimate(s); e.Moved != 100 || e.Now != 165 {
 		t.Errorf("mover: %+v", e)
 	}
 	s.Cats[CatComponents] = true
@@ -355,8 +357,10 @@ func TestBuildPlan(t *testing.T) {
 				t.Error("i1 debería ir a la Papelera")
 			}
 		case "i2":
-			if it.Recycle {
-				t.Error("i2 no cabe en la Papelera")
+			// No cabe en la Papelera, pero sigue marcado para ella: al
+			// limpiar se salta (nunca se borra definitivamente sin pedirlo).
+			if !it.Recycle {
+				t.Error("i2 no debe pasar a borrarse definitivamente")
 			}
 		case "l1":
 			if it.Dest != `D:\` || it.Action != ActMove {
@@ -445,5 +449,26 @@ func TestLooseCopy(t *testing.T) {
 		if got := LooseCopy(p); got != want {
 			t.Errorf("%s: %v, quería %v", p, got, want)
 		}
+	}
+}
+
+// La Papelera se llena: cuenta lo que ya tiene y lo que se le va enviando.
+func TestEstimateBinFills(t *testing.T) {
+	r := &Report{Volume: Volume{Root: `C:\`, Total: 1000}, BinCapacity: 100, Categories: []Category{
+		{ID: CatRecycle, Items: []Item{{ID: "bin", Bytes: 30, Op: Op{Kind: OpRecycleBin}}}},
+		{ID: CatLarge, PerItem: true, Personal: true, Items: []Item{
+			{ID: "a", Bytes: 50, Personal: true, Actions: []Action{ActDelete}},
+			{ID: "b", Bytes: 20, Personal: true, Actions: []Action{ActDelete}},
+		}},
+	}}
+	s := Selection{Cats: map[string]bool{}, Items: map[string]Action{"a": ActDelete, "b": ActDelete}, Recycle: true}
+	// Caben 90; ya hay 30: entra a (50) y b (20) ya no.
+	if e := r.Estimate(s); e.Bin != 50 || e.NoRoom != 1 || e.NoRoomBytes != 20 || e.Now != 0 {
+		t.Errorf("con la Papelera a medias: %+v", e)
+	}
+	// Si se vacía antes, caben los dos.
+	s.Cats[CatRecycle] = true
+	if e := r.Estimate(s); e.Bin != 70 || e.NoRoom != 0 || e.Now != 30 {
+		t.Errorf("vaciándola antes: %+v", e)
 	}
 }

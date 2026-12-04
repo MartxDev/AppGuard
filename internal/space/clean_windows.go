@@ -33,6 +33,11 @@ type cleaner struct {
 	now    time.Time
 	res    *Result
 	binHit bool
+	// binLeft es lo que aún cabe en la Papelera (se mide al enviar lo
+	// primero, después de vaciarla si estaba en el plan); binKnown, si ya
+	// se ha medido.
+	binLeft  int64
+	binKnown bool
 }
 
 // outcome es lo que ha hecho un elemento.
@@ -267,6 +272,33 @@ func (c *cleaner) emptyBin() (outcome, error) {
 	return o, nil
 }
 
+// binUsage es lo que ocupa la Papelera del disco (de todas las cuentas).
+func binUsage(ctx context.Context, root string, cluster int64) int64 {
+	var n int64
+	for _, d := range binDirs(root) {
+		var r sweepResult
+		sweep(ctx, d, sweepRule{Recursive: true, Skip: binSkip}, cluster, time.Now(), nil, &r)
+		n += r.Bytes
+	}
+	return n
+}
+
+// reserveBin aparta sitio en la Papelera para n bytes. Windows, al llenarse,
+// borra para siempre lo más antiguo que tenga (incluido lo que se acaba de
+// enviar), así que lo que no cabe con lo que ya hay se salta: no se borra
+// definitivamente sin haberlo elegido.
+func (c *cleaner) reserveBin(n int64) error {
+	if !c.binKnown {
+		c.binKnown = true
+		c.binLeft = c.binCap/10*9 - binUsage(c.ctx, c.vol.Root, c.vol.Cluster)
+	}
+	if c.binCap <= 0 || n > c.binLeft {
+		return skip("no cabe en la Papelera con lo que ya tiene: vacíala o elige «Definitivo» (no se borra definitivamente sin pedirlo)")
+	}
+	c.binLeft -= n
+	return nil
+}
+
 // ---------------------------------------------------------------------------
 // Archivos y carpetas del usuario
 
@@ -331,8 +363,8 @@ func (c *cleaner) file(pi PlanItem) (outcome, error) {
 	switch pi.Action {
 	case ActDelete:
 		if pi.Recycle {
-			if alloc > c.binCap/10*9 {
-				return outcome{}, skip("no cabe en la Papelera (no se borra definitivamente sin pedirlo)")
+			if err := c.reserveBin(alloc); err != nil {
+				return outcome{}, err
 			}
 			if !c.dry {
 				if err := recycle(op.Path); err != nil {
@@ -395,8 +427,8 @@ func (c *cleaner) dir(pi PlanItem) (outcome, error) {
 	switch pi.Action {
 	case ActDelete:
 		if pi.Recycle {
-			if info.Bytes > c.binCap/10*9 {
-				return outcome{}, skip("no cabe en la Papelera (no se borra definitivamente sin pedirlo)")
+			if err := c.reserveBin(info.Bytes); err != nil {
+				return outcome{}, err
 			}
 			if !c.dry {
 				if err := recycle(op.Path); err != nil {

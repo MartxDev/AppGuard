@@ -224,6 +224,13 @@ func (v *spaceResultsView) hero(gtx C) D {
 		if est.Bin > 0 {
 			line(icTrash, colWarning, colMuted, fmt.Sprintf("Además, %s de tus archivos irán a la Papelera: no liberan espacio hasta que la vacíes (o elige «Definitivo» abajo).", inventory.HumanSize(est.Bin)))
 		}
+		if est.NoRoom > 0 {
+			msg := "%d elementos tuyos (%s) no caben en la Papelera y se saltarán: vacíala antes o elige «Definitivo» abajo."
+			if est.NoRoom == 1 {
+				msg = "%d elemento tuyo (%s) no cabe en la Papelera y se saltará: vacíala antes o elige «Definitivo» abajo."
+			}
+			line(icAlert, colWarning, colMuted, fmt.Sprintf(msg, est.NoRoom, inventory.HumanSize(est.NoRoomBytes)))
+		}
 		if est.InDocker > 0 {
 			line(icDocker, colWarning, colMuted, fmt.Sprintf("%s se borran dentro de Docker y no se notarán en %s hasta compactar su disco virtual.", inventory.HumanSize(est.InDocker), vol.Letter()))
 		}
@@ -611,11 +618,16 @@ func (v *spaceResultsView) confirm(est space.Estimate) {
 	}
 	if personal > 0 {
 		if permanent == 0 {
-			parts = append(parts, plural(personal, "archivo o carpeta tuya irá a la Papelera: podrás recuperarlo.", "archivos o carpetas tuyas irán a la Papelera: podrás recuperarlos."))
+			if toBin := personal - est.NoRoom; toBin > 0 {
+				parts = append(parts, plural(toBin, "archivo o carpeta tuya irá a la Papelera: podrás recuperarlo.", "archivos o carpetas tuyas irán a la Papelera: podrás recuperarlos."))
+			}
+			if est.NoRoom > 0 {
+				parts = append(parts, plural(est.NoRoom, "no cabe en la Papelera y se saltará (no se borra).", "no caben en la Papelera y se saltarán (no se borran)."))
+			}
 		} else {
 			danger = true
-			parts = append(parts, plural(permanent, "archivo o carpeta tuya se borrará definitivamente (no cabe en la Papelera o elegiste «Definitivo»).",
-				"archivos o carpetas tuyas se borrarán definitivamente (no caben en la Papelera o elegiste «Definitivo»)."))
+			parts = append(parts, plural(permanent, "archivo o carpeta tuya se borrará definitivamente (elegiste «Definitivo»).",
+				"archivos o carpetas tuyas se borrarán definitivamente (elegiste «Definitivo»)."))
 		}
 	}
 	for _, it := range plan.Items {

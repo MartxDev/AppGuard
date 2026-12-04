@@ -273,3 +273,14 @@ func TestListTreeSeesLinks(t *testing.T) {
 		t.Error("debería ver la unión")
 	}
 }
+
+func TestReserveBin(t *testing.T) {
+	c := &cleaner{binCap: 100, binKnown: true, binLeft: 50}
+	if c.reserveBin(30) != nil || c.reserveBin(30) == nil || c.reserveBin(20) != nil || c.reserveBin(1) == nil {
+		t.Errorf("la Papelera debe ir llenándose: quedan %d", c.binLeft)
+	}
+	c = &cleaner{binCap: 0, binKnown: true, binLeft: 1 << 40}
+	if c.reserveBin(1) == nil {
+		t.Error("sin Papelera (borrado directo configurado) no se envía nada")
+	}
+}

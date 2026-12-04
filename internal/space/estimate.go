@@ -40,6 +40,11 @@ type Estimate struct {
 	Now int64
 	// Bin es lo que va a la Papelera: no se libera hasta vaciarla.
 	Bin int64
+	// NoRoom y NoRoomBytes son los archivos y carpetas personales que no
+	// caben en la Papelera (con lo que ya tiene y lo que se le envía antes):
+	// se saltan, nunca se borran definitivamente sin elegir «Definitivo».
+	NoRoom      int
+	NoRoomBytes int64
 	// InDocker es lo que se borra dentro de Docker y no se notará en el
 	// disco sin compactar su disco virtual.
 	InDocker int64
@@ -161,6 +166,12 @@ func (r *Report) Estimate(s Selection) Estimate {
 	if c := r.Category(CatDockerCmp); c != nil && selectable(c) && s.Cats[c.ID] {
 		compact = true
 	}
+	// Lo que aún cabe en la Papelera: el 90 % de su capacidad menos lo que
+	// ya tiene (salvo que se vacíe antes, que es lo primero que se hace).
+	binRoom := r.BinCapacity / 10 * 9
+	if c := r.Category(CatRecycle); c != nil && !(selectable(c) && s.Cats[c.ID]) {
+		binRoom -= c.Bytes()
+	}
 	seen := map[string]bool{}
 	for _, p := range r.picks(s) {
 		c, it, a := p.cat, p.it, p.act
@@ -179,8 +190,14 @@ func (r *Report) Estimate(s Selection) Estimate {
 			e.Uninstall++
 		case c.InDocker && !compact && !r.DockerSparse:
 			e.InDocker += b
-		case a == ActDelete && it.Personal && s.Recycle && !it.TooBigForBin:
-			e.Bin += b
+		case a == ActDelete && it.Personal && s.Recycle:
+			if it.TooBigForBin || b > binRoom {
+				e.NoRoom++
+				e.NoRoomBytes += b
+			} else {
+				binRoom -= b
+				e.Bin += b
+			}
 		case a == ActMove:
 			e.Now += b
 			e.Moved += b
@@ -254,7 +271,9 @@ func (r *Report) BuildPlan(s Selection) Plan {
 			continue
 		}
 		pi := PlanItem{Category: x.cat.ID, Title: x.cat.Title, Item: x.it, Action: x.act}
-		if x.act == ActDelete && x.it.Personal && s.Recycle && !x.it.TooBigForBin {
+		// Lo personal va a la Papelera; si no cabe, se salta al limpiar
+		// (nunca se borra definitivamente sin haber elegido «Definitivo»).
+		if x.act == ActDelete && x.it.Personal && s.Recycle {
 			pi.Recycle = true
 		}
 		if x.act == ActMove {

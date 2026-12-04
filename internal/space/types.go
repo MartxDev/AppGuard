@@ -165,7 +165,8 @@ type Item struct {
 	Ratio float64
 	// Personal: es un archivo del usuario (va a la Papelera por defecto).
 	Personal bool
-	// TooBigForBin: no cabe en la Papelera; borrarlo es definitivo.
+	// TooBigForBin: no cabe en la Papelera; con la Papelera elegida no se
+	// borra (se salta).
 	TooBigForBin bool
 	// Program es la clave de desinstalación si la carpeta es un programa
 	// instalado (la acción es Desinstalar limpio).

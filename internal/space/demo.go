@@ -231,6 +231,12 @@ func DemoClean(ctx context.Context, plan Plan, opts CleanOptions, wait func(time
 			continue
 		}
 		wait(time.Duration(150+len(pi.Item.Label)*3) * time.Millisecond)
+		if pi.Recycle && pi.Item.TooBigForBin {
+			res.Skipped = append(res.Skipped, label(pi)+": no cabe en la Papelera")
+			res.Steps[si].Errors++
+			log(false, "✗ No se toca "+label(pi)+": no cabe en la Papelera")
+			continue
+		}
 		b := itemBytes(pi.Item, pi.Action)
 		out := outcomeFor(pi, b)
 		res.Steps[si].Bytes += b
